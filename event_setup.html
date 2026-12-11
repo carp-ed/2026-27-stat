@@ -285,12 +285,14 @@
             return info.join(', ');
         };
 
+        const extractNumbers = (value) => (value.match(/-?\d+\.\d{2}|-?\d+(?![\d.])/g) || []).map(Number);
+
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i].trim().replace(/\s+/g, ' ');
             if (!line) continue;
 
             // 相容拉丁/希臘字元編碼的 3 碼國籍 (例如 TPE / ΤΡΕ)
-            const skaterMatch = line.match(/^(\d+)\s+([\p{L}\-\s']+?)\s+([^\s\d]{3})\s+(\d+)\s+[\d\.]+/u);
+            const skaterMatch = line.match(/^(\d+)\s*([\p{L}\p{M}\p{N}.\-'\/\s]+?)\s*([^\s\d]{3})\s+(\d+)\s+[\d\.]+/u);
             if (skaterMatch) {
                 if (currentSkater) skaters.push(currentSkater);
                 currentSkater = {
@@ -309,13 +311,13 @@
 
             if (!currentSkater) continue;
 
-            const elMatch = line.match(/^(\d+)\s+([A-Za-z0-9\+\*\<\>q\!eV]+)\s+(.*)$/);
+            const expectedElNum = currentSkater.planned_elements.length + 1;
+            const elMatch = line.match(new RegExp(`^${expectedElNum}\\s*([A-Za-z0-9\\+\\*\\<\\>q\\!eV]+?)\\s+(.*)$`));
             if (elMatch) {
-                const elNum = parseInt(elMatch[1]);
+                const elNum = expectedElNum;
                 const elName = elMatch[2];
                 const hasFall = /(?:^|\s)F(?:\s|$)/.test(elMatch[3]);
-                const scoresStr = elMatch[3].replace(/x/g, '').trim();
-                const scores = scoresStr.split(/\s+/).map(Number).filter(n => !isNaN(n));
+                const scores = extractNumbers(elMatch[3].replace(/x/g, ''));
 
                 const infoStr = extractProtocolInfo(elMatch[3]);
                 
@@ -336,12 +338,12 @@
                 continue;
             }
 
-            const pcsMatch = line.match(/^(Composition|Presentation|Skating Skills)\s+[\d\.]+\s+(.*)$/);
+            const pcsMatch = line.match(/^(Composition|Presentation|Skating Skills)\s+(.*)$/);
             if (pcsMatch) {
                 const category = pcsMatch[1];
-                const scores = pcsMatch[2].trim().split(/\s+/).map(Number).filter(n => !isNaN(n));
+                const scores = extractNumbers(pcsMatch[2]);
                 if (scores.length >= 1) {
-                    const judges = scores.slice(0, scores.length - 1);
+                    const judges = scores.slice(1, scores.length - 1);
                     if (category === 'Composition') currentSkater.official_pcs.composition = judges;
                     if (category === 'Presentation') currentSkater.official_pcs.presentation = judges;
                     if (category === 'Skating Skills') currentSkater.official_pcs.skatingSkills = judges;
