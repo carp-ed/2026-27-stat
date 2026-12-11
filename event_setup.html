@@ -24,7 +24,6 @@
     .custom-scrollbar::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
   </style>
 </head>
-<body class="h-screen flex flex-col">
 <body class="h-screen flex flex-col relative">
 
     <!-- 全螢幕讀取遮罩 -->
@@ -208,7 +207,7 @@
             if (!line) continue;
 
             // 相容拉丁/希臘字元編碼的 3 碼國籍 (例如 TPE / ΤΡΕ)
-            const skaterMatch = line.match(/^(\d+)\s+([A-Za-z\-\s\']+?)\s+([^\s\d]{3})\s+(\d+)\s+[\d\.]+/u);
+            const skaterMatch = line.match(/^(\d+)\s+([\p{L}\-\s\']+?)\s+([^\s\d]{3})\s+(\d+)\s+[\d\.]+/u);
             if (skaterMatch) {
                 if (currentSkater) skaters.push(currentSkater);
                 currentSkater = {
@@ -231,6 +230,7 @@
             if (elMatch) {
                 const elNum = parseInt(elMatch[1]);
                 const elName = elMatch[2];
+                const hasFall = /(?:^|\s)F(?:\s|$)/.test(elMatch[3]);
                 const scoresStr = elMatch[3].replace(/x/g, '').trim();
                 const scores = scoresStr.split(/\s+/).map(Number).filter(n => !isNaN(n));
 
@@ -239,7 +239,7 @@
                 
                 currentSkater.planned_elements.push(elName);
                 currentSkater.planned_info.push(infoStr);
-                currentSkater.planned_falls.push(false);
+                currentSkater.planned_falls.push(hasFall);
 
                 if (scores.length >= 3) {
                     currentSkater.official_elements.push({
@@ -625,76 +625,7 @@
         }
     };
       // 魔法 2：動作表格區塊 (智慧矩陣) 貼上
-    window.handlePaste = function(e, formId, colType, startRowIdx) {
-        e.preventDefault();
-        const pasteData = (e.clipboardData || window.clipboardData).getData('text');
-        const rows = pasteData.split(/\r\n|\n|\r/);
-        
-        let currRow = startRowIdx;
-        for (let i = 0; i < rows.length; i++) {
-            if (currRow > 12) break; 
-            const rowStr = rows[i];
-            
-            // 略過最後一行的空白換行
-            if (!rowStr && i === rows.length - 1) continue; 
-            
-            // 偵測：如果是貼在 Element 且有跨欄符號 (矩陣貼上模式)
-            if (colType === 'el' && rowStr.includes('\t')) {
-                const elInput = document.getElementById(`form-${formId}-el-${currRow}`);
-                const fallInput = document.getElementById(`form-${formId}-fall-${currRow}`);
-                const infoInput = document.getElementById(`form-${formId}-info-${currRow}`);
-
-                // 【智慧核心】把整列切開，並過濾掉所有空白欄位
-                const parts = rowStr.split('\t').map(s => s.trim()).filter(s => s !== '');
-                
-                if (parts.length > 0) {
-                    // 第 1 筆非空資料絕對是動作名稱
-                    if (elInput) elInput.value = parts[0];
-                    
-                    let isFall = false;
-                    let infos = [];
-                    
-                    // 從第 2 筆開始檢查，是 Fall 就打勾，是別的就歸類到 Info
-                    for (let j = 1; j < parts.length; j++) {
-                        const str = parts[j].toUpperCase();
-                        if (str === 'F' || str === 'FALL' || str === '1') {
-                            isFall = true;
-                        } else {
-                            infos.push(parts[j]);
-                        }
-                    }
-                    
-                    if (fallInput) fallInput.checked = isFall;
-                    if (infoInput) infoInput.value = infos.join(', ');
-
-                    // 綠色閃爍視覺回饋
-                    [elInput, infoInput].forEach(el => {
-                        if(el) { el.style.backgroundColor = '#dcfce3'; setTimeout(() => el.style.backgroundColor = 'transparent', 500); }
-                    });
-                }
-            } 
-            // 傳統單欄多行貼上模式 (若只複製一欄，或不是貼在 el)
-            else {
-                // 如果不小心貼到多欄，我們只取第一欄
-                const parts = rowStr.split('\t');
-                const val = parts[0].trim(); 
-                
-                const inputEl = document.getElementById(`form-${formId}-${colType}-${currRow}`);
-                if (inputEl && val) {
-                    if (colType === 'fall') {
-                        const str = val.toUpperCase();
-                        inputEl.checked = (str === 'F' || str === 'FALL' || str === '1' || str === 'TRUE');
-                    } else {
-                        inputEl.value = val;
-                        inputEl.style.backgroundColor = '#dcfce3'; 
-                        setTimeout(() => inputEl.style.backgroundColor = 'transparent', 500);
-                    }
-                }
-            }
-            currRow++;
-        }
-    };
-
+    
     window.addBlankSkaterForm = function() {
         formCounter++;
         renderSingleSkaterForm({ id: "", stn: formCounter, skater: "", noc: "", planned_elements: "", planned_info: "", planned_falls: "" }, true);
