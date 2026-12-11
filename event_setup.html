@@ -136,10 +136,52 @@
         </div>
     </div>
 
-<script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-app.js";
-    import { getFirestore, collection, getDocs, addDoc, updateDoc, setDoc, query, where, deleteDoc, doc } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-firestore.js";
+    <!-- PDF 匯入預覽與確認 -->
+    <div id="pdf-review-modal" class="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-[300] hidden items-center justify-center p-6" role="dialog" aria-modal="true" aria-labelledby="pdf-review-title">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-6xl h-[90vh] flex flex-col overflow-hidden">
+            <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+                <div>
+                    <h2 id="pdf-review-title" class="text-xl font-black text-slate-800">Review Imported Protocol</h2>
+                    <p id="pdf-review-file" class="text-sm text-slate-500 font-semibold mt-1"></p>
+                </div>
+                <button type="button" onclick="cancelPDFImport()" class="text-2xl text-slate-400 hover:text-slate-700 px-2" aria-label="Close">&times;</button>
+            </div>
 
+            <div class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
+                <div class="bg-slate-100 border-r border-slate-200 min-h-0">
+                    <iframe id="pdf-preview" title="PDF preview" class="w-full h-full border-0"></iframe>
+                </div>
+
+                <div class="p-6 flex flex-col gap-5 overflow-y-auto">
+                    <div class="bg-emerald-50 border border-emerald-200 rounded-xl p-4">
+                        <div class="text-xs font-black text-emerald-700 uppercase tracking-widest">Parsed Successfully</div>
+                        <div id="pdf-review-count" class="text-2xl font-black text-emerald-900 mt-1"></div>
+                    </div>
+
+                    <div>
+                        <label for="pdf-event-name" class="block text-sm font-bold text-slate-600 mb-2">Event Name <span class="text-rose-500">*</span></label>
+                        <input type="text" id="pdf-event-name" class="input-field text-lg" maxlength="120" placeholder="Enter event name">
+                        <p id="pdf-event-name-error" class="text-sm text-rose-600 font-semibold mt-2 hidden">Please enter an event name.</p>
+                    </div>
+
+                    <div class="text-sm text-slate-500 leading-relaxed">
+                        Confirm the PDF preview and event name before importing the parsed roster into the editor.
+                    </div>
+
+                    <div class="mt-auto flex gap-3">
+                        <button type="button" onclick="cancelPDFImport()" class="flex-1 border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold py-3 rounded-xl">
+                            Cancel
+                        </button>
+                        <button type="button" onclick="confirmPDFImport()" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-black py-3 rounded-xl">
+                            Confirm Import
+                        </button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+<script>
     const firebaseConfig = {
       apiKey: "AIzaSyBcTYwmWN6W9gEmnvO2QyS1y2tCgDUUAgU",
       authDomain: "project-6981083948742415857.firebaseapp.com",
@@ -150,17 +192,33 @@
       measurementId: "G-MHC2PZ27D8"
     };
 
-    const app = initializeApp(firebaseConfig);
-    const db = getFirestore(app);
+    let db = null;
+    let firebaseApi = null;
 
     let globalEventsList = [];
     let activeEventName = null;
     let formCounter = 0; 
     let currentLoadedSkaters = [];
+    let pendingPDFImport = null;
 
-    window.onload = async function() {
-        await fetchGlobalEvents();
-    };
+    async function initializeFirebase() {
+        try {
+            const [appModule, firestoreModule] = await Promise.all([
+                import("https://www.gstatic.com/firebasejs/10.11.0/firebase-app.js"),
+                import("https://www.gstatic.com/firebasejs/10.11.0/firebase-firestore.js")
+            ]);
+            const app = appModule.initializeApp(firebaseConfig);
+            db = firestoreModule.getFirestore(app);
+            firebaseApi = firestoreModule;
+            await fetchGlobalEvents();
+        } catch (error) {
+            console.error("Firebase initialization failed:", error);
+            document.getElementById('search-dropdown').innerHTML =
+                '<div class="p-4 text-center text-rose-500 font-bold">Database Connection Failed.</div>';
+        }
+    }
+
+    window.onload = initializeFirebase;
     // ==========================================
     // 🧠 網頁版 PDF 文字精準對齊與解碼引擎
     // ==========================================
@@ -202,12 +260,37 @@
         const skaters = [];
         let currentSkater = null;
 
+        const normalizePlannedElement = (elementName) => elementName
+            .split('+')
+            .map(part => {
+                const spinMatch = part.match(/^(.*(?:Sp|Sq))(.*)$/);
+                return spinMatch ? spinMatch[1] : part;
+            })
+            .join('+');
+
+        const extractProtocolInfo = (rest) => {
+            const info = [];
+            const tokens = rest.trim().split(/\s+/);
+
+            for (const token of tokens) {
+                if (/^\d+(?:\.\d+)?$/.test(token) || /^[-+]?\d/.test(token)) break;
+
+                const cleaned = token.replace(/,/g, '');
+                if (/^F$/i.test(cleaned)) continue;
+                if (!cleaned || !/^(?:<<|<|e|!|q|\*|V)+$/i.test(cleaned)) break;
+
+                info.push(...cleaned.match(/<<|<|e|!|q|\*|V/gi));
+            }
+
+            return info.join(', ');
+        };
+
         for (let i = 0; i < lines.length; i++) {
             const line = lines[i].trim().replace(/\s+/g, ' ');
             if (!line) continue;
 
             // 相容拉丁/希臘字元編碼的 3 碼國籍 (例如 TPE / ΤΡΕ)
-            const skaterMatch = line.match(/^(\d+)\s+([\p{L}\-\s\']+?)\s+([^\s\d]{3})\s+(\d+)\s+[\d\.]+/u);
+            const skaterMatch = line.match(/^(\d+)\s+([\p{L}\-\s']+?)\s+([^\s\d]{3})\s+(\d+)\s+[\d\.]+/u);
             if (skaterMatch) {
                 if (currentSkater) skaters.push(currentSkater);
                 currentSkater = {
@@ -234,10 +317,9 @@
                 const scoresStr = elMatch[3].replace(/x/g, '').trim();
                 const scores = scoresStr.split(/\s+/).map(Number).filter(n => !isNaN(n));
 
-                const infoMatches = elName.match(/(<<|<|e|!|q|\*|V)/g);
-                const infoStr = infoMatches ? infoMatches.join(", ") : "";
+                const infoStr = extractProtocolInfo(elMatch[3]);
                 
-                currentSkater.planned_elements.push(elName);
+                currentSkater.planned_elements.push(normalizePlannedElement(elName));
                 currentSkater.planned_info.push(infoStr);
                 currentSkater.planned_falls.push(hasFall);
 
@@ -274,6 +356,12 @@
         const file = event.target.files[0];
         if (!file) return;
 
+        if (file.type && file.type !== 'application/pdf') {
+            alert("Please select a PDF file.");
+            event.target.value = '';
+            return;
+        }
+
         document.getElementById('loading-overlay').style.display = 'flex';
         document.getElementById('loading-msg').innerText = 'Reading file...';
 
@@ -287,23 +375,24 @@
 
             if (parsedSkaters.length === 0) throw new Error("No Skater data found in this PDF.");
 
-            const defaultName = document.getElementById('build-comp-name').value.trim() || "26 ISU Event";
-            const eventNamePrompt = prompt("PDF 匯入成功！請確認或輸入賽事名稱 (必填)：", defaultName);
-            if (eventNamePrompt) {
-                activeEventName = eventNamePrompt.trim();
-                document.getElementById('build-comp-name').value = activeEventName;
-                currentLoadedSkaters = parsedSkaters;
-                
-                document.getElementById('skater-forms-container').innerHTML = '';
-                formCounter = 0;
-                
-                parsedSkaters.forEach(skater => {
-                    formCounter++;
-                    renderSingleSkaterForm(skater, true);
-                });
-                setPanelState('builder');
-                alert(`✅ 成功匯入 ${parsedSkaters.length} 位選手資料與官方成績！\n\n確認無誤後請按下最下方的【SAVE ROSTER UPDATES】寫入資料庫。`);
-            }
+            cancelPDFImport();
+            const objectUrl = URL.createObjectURL(file);
+            const defaultName = document.getElementById('build-comp-name').value.trim()
+                || file.name.replace(/\.pdf$/i, '').trim()
+                || 'ISU Event';
+
+            pendingPDFImport = { parsedSkaters, objectUrl };
+            document.getElementById('pdf-preview').src = objectUrl;
+            document.getElementById('pdf-review-file').textContent = file.name;
+            document.getElementById('pdf-review-count').textContent =
+                `${parsedSkaters.length} skater${parsedSkaters.length === 1 ? '' : 's'} parsed`;
+            document.getElementById('pdf-event-name').value = defaultName;
+            document.getElementById('pdf-event-name-error').classList.add('hidden');
+
+            const modal = document.getElementById('pdf-review-modal');
+            modal.classList.remove('hidden');
+            modal.classList.add('flex');
+            document.getElementById('pdf-event-name').focus();
         } catch (error) {
             console.error(error);
             alert("解析 PDF 失敗！請確保上傳的是 ISU 官方標準 Protocol 檔案。\n錯誤: " + error.message);
@@ -313,12 +402,51 @@
         }
     };
 
+    window.cancelPDFImport = function() {
+        if (pendingPDFImport?.objectUrl) URL.revokeObjectURL(pendingPDFImport.objectUrl);
+        pendingPDFImport = null;
+        document.getElementById('pdf-preview').removeAttribute('src');
+
+        const modal = document.getElementById('pdf-review-modal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    };
+
+    window.confirmPDFImport = function() {
+        const eventNameInput = document.getElementById('pdf-event-name');
+        const eventName = eventNameInput.value.trim();
+        if (!eventName) {
+            document.getElementById('pdf-event-name-error').classList.remove('hidden');
+            eventNameInput.focus();
+            return;
+        }
+
+        if (!pendingPDFImport) return;
+
+        activeEventName = eventName;
+        document.getElementById('build-comp-name').value = eventName;
+        currentLoadedSkaters = pendingPDFImport.parsedSkaters;
+
+        document.getElementById('skater-forms-container').innerHTML = '';
+        formCounter = 0;
+
+        currentLoadedSkaters.forEach(skater => {
+            formCounter++;
+            renderSingleSkaterForm(skater, true);
+        });
+
+        cancelPDFImport();
+        setPanelState('builder');
+        alert(`✅ 成功匯入 ${currentLoadedSkaters.length} 位選手資料與官方成績！\n\n確認無誤後請按下最下方的【SAVE ROSTER UPDATES】寫入資料庫。`);
+    };
+
     // ==========================================
     // 🔍 頂部搜尋列邏輯
     // ==========================================
     async function fetchGlobalEvents() {
+        if (!db || !firebaseApi) return;
         try {
-            const snap = await getDocs(collection(db, "scores"));
+            const snap = await firebaseApi.getDocs(firebaseApi.collection(db, "scores"));
             const compMap = {};
             snap.forEach(document => {
                 const data = document.data();
@@ -438,6 +566,10 @@
     };
 
     window.loadEventForEdit = async function(compName, factor) {
+        if (!db || !firebaseApi) {
+            alert("Firebase is not available. Please check your network connection.");
+            return;
+        }
         activeEventName = compName;
         document.getElementById('build-comp-name').value = compName;
         document.getElementById('build-factor').value = factor || 1.33;
@@ -451,8 +583,11 @@
         setPanelState('builder');
 
         try {
-            const q = query(collection(db, "scores"), where("competition", "==", compName));
-            const snap = await getDocs(q);
+            const q = firebaseApi.query(
+                firebaseApi.collection(db, "scores"),
+                firebaseApi.where("competition", "==", compName)
+            );
+            const snap = await firebaseApi.getDocs(q);
             
             currentLoadedSkaters = [];
             snap.forEach(doc => { currentLoadedSkaters.push({ id: doc.id, ...doc.data() }); });
@@ -731,6 +866,10 @@
     // 💾 安全儲存 (支援無損合併 Official Scores)
     // ==========================================
     window.saveEventToFirebase = async function() {
+        if (!db || !firebaseApi) {
+            alert("Firebase is not available. Please check your network connection.");
+            return;
+        }
         const compName = document.getElementById('build-comp-name').value.trim();
         const factor = parseFloat(document.getElementById('build-factor').value);
 
@@ -787,19 +926,23 @@
                 // 若既有編輯中已帶有 docId，直接更新
                 if (docId) {
                     updateCount++;
-                    return setDoc(doc(db, "scores", docId), skaterObj, { merge: true });
+                    return firebaseApi.setDoc(firebaseApi.doc(db, "scores", docId), skaterObj, { merge: true });
                 }
 
                 // 若是新匯入的 PDF，先檢查資料庫是否已有同賽事同 STN 的直播打分紀錄
-                const q = query(collection(db, "scores"), where("competition", "==", compName), where("stn", "==", stnVal));
-                const snap = await getDocs(q);
+                const q = firebaseApi.query(
+                    firebaseApi.collection(db, "scores"),
+                    firebaseApi.where("competition", "==", compName),
+                    firebaseApi.where("stn", "==", stnVal)
+                );
+                const snap = await firebaseApi.getDocs(q);
 
                 if (!snap.empty) {
                     updateCount++;
-                    return setDoc(doc(db, "scores", snap.docs[0].id), skaterObj, { merge: true });
+                    return firebaseApi.setDoc(firebaseApi.doc(db, "scores", snap.docs[0].id), skaterObj, { merge: true });
                 } else {
                     addCount++;
-                    return addDoc(collection(db, "scores"), skaterObj);
+                    return firebaseApi.addDoc(firebaseApi.collection(db, "scores"), skaterObj);
                 }
             });
 
@@ -827,6 +970,10 @@
 
 
     window.deleteEventFromFirebase = async function() {
+        if (!db || !firebaseApi) {
+            alert("Firebase is not available. Please check your network connection.");
+            return;
+        }
         if (!activeEventName) return;
         
         const confirmDelete = confirm(`⚠️ 警告！\n您確定要刪除【${activeEventName}】的所有選手資料嗎？\n此動作無法復原！`);
@@ -837,12 +984,15 @@
         btn.disabled = true;
 
         try {
-            const q = query(collection(db, "scores"), where("competition", "==", activeEventName));
-            const querySnapshot = await getDocs(q);
+            const q = firebaseApi.query(
+                firebaseApi.collection(db, "scores"),
+                firebaseApi.where("competition", "==", activeEventName)
+            );
+            const querySnapshot = await firebaseApi.getDocs(q);
             
             const deletePromises = [];
             querySnapshot.forEach((document) => {
-                deletePromises.push(deleteDoc(doc(db, "scores", document.id)));
+                deletePromises.push(firebaseApi.deleteDoc(firebaseApi.doc(db, "scores", document.id)));
             });
             
             await Promise.all(deletePromises);
