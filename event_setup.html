@@ -315,11 +315,11 @@
             const elMatch = line.match(new RegExp(`^${expectedElNum}\\s*([A-Za-z0-9\\+\\*\\<\\>q\\!eV]+?)\\s+(.*)$`));
             if (elMatch) {
                 const elNum = expectedElNum;
-                const elName = elMatch[2];
-                const hasFall = /(?:^|\s)F(?:\s|$)/.test(elMatch[3]);
-                const scores = extractNumbers(elMatch[3].replace(/x/g, ''));
+                const elName = elMatch[1];
+                const hasFall = /(?:^|\s)F(?:\s|$)/.test(elMatch[2]);
+                const scores = extractNumbers(elMatch[2].replace(/x/g, ''));
 
-                const infoStr = extractProtocolInfo(elMatch[3]);
+                const infoStr = extractProtocolInfo(elMatch[2]);
                 
                 currentSkater.planned_elements.push(normalizePlannedElement(elName));
                 currentSkater.planned_info.push(infoStr);
