@@ -379,7 +379,7 @@
             const line = lines[i].trim().replace(/\s+/g, ' ');
             if (!line) continue;
 
-            const skaterMatch = line.match(/^(\d+)\s+([\p{L}\p{N}\-\/\s']+?)\s+([^\s\d]{3})\s+(\d+)\s+[\d\.]+/u);
+            const skaterMatch = line.match(/^(\d+)\s+([\p{L}\p{N}\-\/\s']+?)\s+([^\s\d]{3}\d?)\s+(\d+)\s+[\d\.]+/u);
             if (skaterMatch) {
                 if (currentSkater) skaters.push(currentSkater);
                 currentSkater = {
