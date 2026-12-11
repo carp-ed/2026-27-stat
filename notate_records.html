@@ -111,10 +111,7 @@
     </div>
   </div>
 
-<script type="module">
-    import { initializeApp } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-app.js";
-    import { getFirestore, collection, getDocs, doc, setDoc, deleteDoc } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-firestore.js";
-
+<script>
     const firebaseConfig = {
       apiKey: "AIzaSyBcTYwmWN6W9gEmnvO2QyS1y2tCgDUUAgU",
       authDomain: "project-6981083948742415857.firebaseapp.com",
@@ -125,14 +122,30 @@
       measurementId: "G-MHC2PZ27D8"
     };
 
-    const app = initializeApp(firebaseConfig);
-    const db = getFirestore(app);
+    let db = null;
+    let firebaseApi = null;
 
     let currentSkatersData = [];
     let activeCompName = "";
     let groupedByComp = {};
     let isDataLoaded = false;
     let pendingComp = null;
+
+    async function initializeFirebase() {
+        try {
+            const [appModule, firestoreModule] = await Promise.all([
+                import("https://www.gstatic.com/firebasejs/10.11.0/firebase-app.js"),
+                import("https://www.gstatic.com/firebasejs/10.11.0/firebase-firestore.js")
+            ]);
+            const app = appModule.initializeApp(firebaseConfig);
+            db = firestoreModule.getFirestore(app);
+            firebaseApi = firestoreModule;
+            await loadAllData();
+        } catch (error) {
+            console.error("Firebase 初始化失敗:", error);
+            document.getElementById('intro-banner').innerText = "Firebase 連線失敗，請檢查網路或資料庫權限。";
+        }
+    }
 
     // ==========================================
     // 📊 統計與偏差計算核心
@@ -366,7 +379,7 @@
             const line = lines[i].trim().replace(/\s+/g, ' ');
             if (!line) continue;
 
-            const skaterMatch = line.match(/^(\d+)\s+([\p{L}\-\s\']+?)\s+([^\s\d]{3})\s+(\d+)\s+[\d\.]+/u);
+            const skaterMatch = line.match(/^(\d+)\s+([\p{L}\p{N}\-\/\s']+?)\s+([^\s\d]{3})\s+(\d+)\s+[\d\.]+/u);
             if (skaterMatch) {
                 if (currentSkater) skaters.push(currentSkater);
                 currentSkater = {
@@ -458,6 +471,10 @@
                 }
             });
 
+            if (matchedCount === 0) {
+                throw new Error("PDF 中的選手無法與目前賽事的 STN 或姓名配對。");
+            }
+
             // 重新渲染並自動展開官方對照，完整保留使用者的 live elements 與 pcs
             renderBatchNotate(currentSkatersData, true);
 
@@ -538,9 +555,10 @@
     };
 
     window.deleteSkaterRecord = async function(skaterId) {
+        if (!db || !firebaseApi) return;
         if (confirm("⚠️ 警告：確定要從雲端徹底刪除這名選手的資料嗎？此動作無法復原！")) {
             try {
-                await deleteDoc(doc(db, "scores", skaterId));
+                await firebaseApi.deleteDoc(firebaseApi.doc(db, "scores", skaterId));
                 alert('✅ 刪除成功！');
                 currentSkatersData = currentSkatersData.filter(s => s.id !== skaterId);
                 if (activeCompName && groupedByComp[activeCompName]) {
@@ -561,8 +579,9 @@
     };
 
     async function loadAllData() {
+        if (!db || !firebaseApi) return;
         try {
-            const querySnapshot = await getDocs(collection(db, "scores"));
+            const querySnapshot = await firebaseApi.getDocs(firebaseApi.collection(db, "scores"));
             groupedByComp = {};
             querySnapshot.forEach((docSnap) => {
                 const d = docSnap.data();
@@ -632,13 +651,18 @@
 
         const hasAnyOfficial = skatersArray.some(s => Array.isArray(s.official_elements) && s.official_elements.length > 0);
         const statusBadge = document.getElementById('protocol-status-badge');
+        const compareButton = document.getElementById('btn-one-click-compare');
         statusBadge.classList.remove('hidden');
         if (hasAnyOfficial) {
             statusBadge.className = 'text-[11px] font-black px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-700';
             statusBadge.innerText = '🏆 官方 Protocol 已就緒 (可一鍵比對)';
+            compareButton.disabled = false;
+            compareButton.classList.remove('opacity-50', 'cursor-not-allowed');
         } else {
             statusBadge.className = 'text-[11px] font-black px-2.5 py-0.5 rounded-full bg-amber-100 text-amber-700';
             statusBadge.innerText = '⏳ 尚未匯入官方 Protocol (可上傳 PDF 對答案)';
+            compareButton.disabled = true;
+            compareButton.classList.add('opacity-50', 'cursor-not-allowed');
         }
 
         skatersArray.forEach(data => {
@@ -659,7 +683,7 @@
                 const savedOffEv = (data.official_stats.elements && data.official_stats.elements[idx]) ? data.official_stats.elements[idx] : '';
                 const origName = (data.original_elements && data.original_elements[idx]) ? data.original_elements[idx].name : (el.name || '');
                 const isModClass = (el.name && el.name !== origName) ? 'input-modified' : '';
-                const offNameLabel = offEl ? `${offEl.name} <span class="text-[11px] text-slate-400 font-normal">(${offEl.goe >= 0 ? '+' : ''}${offEl.goe})</span>` : '<span class="text-slate-300">-</span>';
+                const offNameLabel = offEl ? offEl.name : '<span class="text-slate-300">-</span>';
 
                 tesHtml += `
                     <tr>
@@ -840,6 +864,10 @@
     });
 
     window.saveAllNotations = async function() {
+        if (!db || !firebaseApi) {
+            alert("Firebase 尚未連線完成，請稍後再試。");
+            return;
+        }
         const btn = document.getElementById('floating-save-btn');
         btn.innerHTML = '⏳ 儲存中...';
         btn.classList.add('opacity-75');
@@ -876,7 +904,7 @@
                 };
                 
                 // 使用 { merge: true } 無損儲存：同時保留使用者原始打分與官方 Protocol 資料
-                return setDoc(doc(db, "scores", sid), skater, { merge: true });
+                return firebaseApi.setDoc(firebaseApi.doc(db, "scores", sid), skater, { merge: true });
             }));
 
             alert('✅ 儲存成功！全場賽事與官方比對資料已更新至雲端。');
@@ -890,7 +918,7 @@
         }
     };
 
-    window.onload = loadAllData;
+    window.onload = initializeFirebase;
 </script>
 </body>
 </html>
