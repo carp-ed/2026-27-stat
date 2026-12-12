@@ -146,6 +146,26 @@
         return Number.isInteger(stored) && stored >= 1 && stored <= 9 ? stored : 1;
     }
 
+    function getStoredJudgeComparison(skaters) {
+        const saved = skaters.find(skater => skater.judge_comparison)?.judge_comparison;
+        if (!saved || typeof saved !== 'object') return null;
+        const competition = skaters[0]?.competition || activeCompName;
+        if (saved.competition && saved.competition !== competition) return null;
+        const seat = parseInt(saved.seat, 10);
+        return {
+            enabled: saved.enabled === true,
+            seat: Number.isInteger(seat) && seat >= 1 && seat <= 9 ? seat : getStoredJudgeSeat()
+        };
+    }
+
+    function getJudgeComparisonForSave() {
+        return {
+            competition: activeCompName,
+            enabled: judgeComparisonEnabled,
+            seat: judgeComparisonEnabled ? selectedJudgeSeat : null
+        };
+    }
+
     function getSelectedJudgeScore(scores) {
         if (!judgeComparisonEnabled || !Array.isArray(scores)) return null;
         const score = Number(scores[selectedJudgeSeat - 1]);
@@ -694,7 +714,9 @@
 
     function renderBatchNotate(skatersArray, autoFillOfficial = false) {
         currentSkatersData = skatersArray;
-        selectedJudgeSeat = getStoredJudgeSeat();
+        const savedJudgeComparison = getStoredJudgeComparison(skatersArray);
+        judgeComparisonEnabled = savedJudgeComparison?.enabled ?? false;
+        selectedJudgeSeat = savedJudgeComparison?.seat ?? getStoredJudgeSeat();
         document.getElementById('judge-seat-selector').value = String(selectedJudgeSeat);
         document.getElementById('judge-comparison-toggle').checked = judgeComparisonEnabled;
         document.getElementById('judge-seat-selector').disabled = !judgeComparisonEnabled;
@@ -968,6 +990,7 @@
                         skatingSkills: document.getElementById(`off-ev-pcs-${sid}-skatingSkills`)?.value || ''
                     }
                 };
+                skater.judge_comparison = getJudgeComparisonForSave();
                 
                 // 使用 { merge: true } 無損儲存：同時保留使用者原始打分與官方 Protocol 資料
                 return firebaseApi.setDoc(firebaseApi.doc(db, "scores", sid), skater, { merge: true });
