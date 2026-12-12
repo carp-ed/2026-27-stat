@@ -326,6 +326,7 @@
         const lines = text.split('\n');
         const skaters = [];
         let currentSkater = null;
+        let pcsFactor = null;
 
         const normalizePlannedElement = (elementName) => elementName
             .split('+')
@@ -412,6 +413,9 @@
                 const category = pcsMatch[1];
                 const scores = extractNumbers(pcsMatch[2]);
                 if (scores.length >= 1) {
+                    if (pcsFactor === null && Number.isFinite(scores[0]) && scores[0] > 0) {
+                        pcsFactor = scores[0];
+                    }
                     const judges = scores.slice(1, scores.length - 1);
                     if (category === 'Composition') currentSkater.official_pcs.composition = judges;
                     if (category === 'Presentation') currentSkater.official_pcs.presentation = judges;
@@ -420,7 +424,7 @@
             }
         }
         if (currentSkater) skaters.push(currentSkater);
-        return skaters;
+        return { skaters, pcsFactor };
     }
 
     function parseProtocolURLs(rawValue) {
@@ -586,7 +590,8 @@
         const rawText = await extractTextFromPDF(arrayBuffer);
 
         document.getElementById('loading-msg').innerText = 'Parsing ISU Scores & Elements...';
-        const parsedSkaters = parseISUProtocol(rawText);
+        const parsedProtocol = parseISUProtocol(rawText);
+        const parsedSkaters = parsedProtocol.skaters;
         if (parsedSkaters.length === 0) throw new Error("No Skater data found in this PDF.");
 
         closePDFReview(false);
@@ -609,7 +614,8 @@
         document.getElementById('pdf-review-count').textContent =
             `${parsedSkaters.length} skater${parsedSkaters.length === 1 ? '' : 's'} parsed`;
         document.getElementById('pdf-event-name').value = defaultName;
-        document.getElementById('pdf-factor').value = getPreferredFactor();
+        document.getElementById('pdf-factor').value =
+            parsedProtocol.pcsFactor ?? getPreferredFactor();
         document.getElementById('pdf-event-name-error').classList.add('hidden');
         document.getElementById('pdf-review-secondary-btn').textContent =
             pendingPDFImport.queueItem ? 'Skip & Continue' : 'Cancel';
