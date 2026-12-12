@@ -57,8 +57,11 @@
 
         <div class="flex items-center gap-3">
             <input type="file" id="pdf-upload" accept="application/pdf" class="hidden" onchange="handlePDFUpload(event)">
-            <button onclick="document.getElementById('pdf-upload').click()" class="bg-rose-600 hover:bg-rose-700 text-white font-black py-2 px-5 rounded-lg shadow-md hover:shadow-lg transition-all flex items-center gap-2">
-                <span>📄 IMPORT PROTOCOL (PDF)</span>
+            <button onclick="openProtocolImport()" class="bg-rose-600 hover:bg-rose-700 text-white font-black py-2 px-5 rounded-lg shadow-md hover:shadow-lg transition-all flex items-center gap-2">
+                <span>📄 IMPORT PROTOCOLS</span>
+            </button>
+            <button onclick="document.getElementById('pdf-upload').click()" class="bg-white hover:bg-slate-50 text-slate-700 font-bold py-2 px-4 rounded-lg border border-slate-300 transition-all">
+                Upload PDF
             </button>
             <button onclick="createNewEvent()" class="bg-indigo-600 hover:bg-indigo-700 text-white font-bold py-2 px-5 rounded-lg shadow-md hover:shadow-lg transition-all flex items-center gap-2">
                 <span>+ NEW EVENT</span>
@@ -136,6 +139,38 @@
         </div>
     </div>
 
+    <!-- 多網址匯入佇列 -->
+    <div id="protocol-import-modal" class="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-[280] hidden items-center justify-center p-6" role="dialog" aria-modal="true" aria-labelledby="protocol-import-title">
+        <div class="bg-white rounded-2xl shadow-2xl w-full max-w-3xl max-h-[90vh] flex flex-col overflow-hidden">
+            <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
+                <div>
+                    <h2 id="protocol-import-title" class="text-xl font-black text-slate-800">Import Protocol Queue</h2>
+                    <p class="text-sm text-slate-500 font-semibold mt-1">Paste one PDF URL per line. Each protocol will be reviewed before saving. The PDF host must allow browser access (CORS).</p>
+                </div>
+                <button type="button" onclick="closeProtocolImport()" class="text-2xl text-slate-400 hover:text-slate-700 px-2" aria-label="Close">&times;</button>
+            </div>
+
+            <div class="p-6 flex flex-col gap-5 overflow-y-auto">
+                <div>
+                    <label for="protocol-url-list" class="block text-sm font-bold text-slate-600 mb-2">PDF URLs</label>
+                    <textarea id="protocol-url-list" rows="6" class="input-field resize-y font-mono text-sm" placeholder="https://example.com/protocol-1.pdf&#10;https://example.com/protocol-2.pdf"></textarea>
+                    <p id="protocol-url-error" class="text-sm text-rose-600 font-semibold mt-2 hidden"></p>
+                </div>
+
+                <div id="protocol-queue-list" class="hidden flex flex-col gap-2"></div>
+
+                <div class="flex gap-3">
+                    <button type="button" onclick="closeProtocolImport()" class="flex-1 border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold py-3 rounded-xl">
+                        Cancel
+                    </button>
+                    <button type="button" onclick="startProtocolQueue()" id="start-queue-btn" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-black py-3 rounded-xl">
+                        Start Queue
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- PDF 匯入預覽與確認 -->
     <div id="pdf-review-modal" class="fixed inset-0 bg-slate-950/70 backdrop-blur-sm z-[300] hidden items-center justify-center p-6" role="dialog" aria-modal="true" aria-labelledby="pdf-review-title">
         <div class="bg-white rounded-2xl shadow-2xl w-full max-w-6xl h-[90vh] flex flex-col overflow-hidden">
@@ -148,8 +183,9 @@
             </div>
 
             <div class="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-[minmax(0,2fr)_minmax(280px,1fr)]">
-                <div class="bg-slate-100 border-r border-slate-200 min-h-0">
-                    <iframe id="pdf-preview" title="PDF preview" class="w-full h-full border-0"></iframe>
+                <div id="pdf-preview-container" class="bg-slate-100 border-r border-slate-200 min-h-0 overflow-auto flex flex-col items-center gap-4 p-4">
+                    <div id="pdf-preview-loading" class="text-slate-500 font-bold py-20">Loading PDF preview...</div>
+                    <iframe id="pdf-preview" title="PDF preview" class="hidden w-full h-full min-h-[70vh] border-0 bg-white"></iframe>
                 </div>
 
                 <div class="p-6 flex flex-col gap-5 overflow-y-auto">
@@ -164,12 +200,18 @@
                         <p id="pdf-event-name-error" class="text-sm text-rose-600 font-semibold mt-2 hidden">Please enter an event name.</p>
                     </div>
 
+                    <div>
+                        <label for="pdf-factor" class="block text-sm font-bold text-slate-600 mb-2">PCS Factor</label>
+                        <input type="number" id="pdf-factor" class="input-field text-lg" min="0" step="0.01">
+                        <p class="text-xs text-slate-400 font-semibold mt-2">This value becomes your default for future protocol imports.</p>
+                    </div>
+
                     <div class="text-sm text-slate-500 leading-relaxed">
                         Confirm the PDF preview and event name before importing the parsed roster into the editor.
                     </div>
 
                     <div class="mt-auto flex gap-3">
-                        <button type="button" onclick="cancelPDFImport()" class="flex-1 border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold py-3 rounded-xl">
+                        <button type="button" id="pdf-review-secondary-btn" onclick="cancelPDFImport()" class="flex-1 border border-slate-300 hover:bg-slate-50 text-slate-700 font-bold py-3 rounded-xl">
                             Cancel
                         </button>
                         <button type="button" onclick="confirmPDFImport()" class="flex-1 bg-indigo-600 hover:bg-indigo-700 text-white font-black py-3 rounded-xl">
@@ -200,6 +242,30 @@
     let formCounter = 0; 
     let currentLoadedSkaters = [];
     let pendingPDFImport = null;
+    let protocolQueue = [];
+    let protocolQueueIndex = -1;
+    let protocolQueueActive = false;
+
+    const DEFAULT_FACTOR = 1.33;
+
+    function getPreferredFactor() {
+        try {
+            const stored = parseFloat(localStorage.getItem('eventSetupPreferredFactor'));
+            return Number.isFinite(stored) && stored > 0 ? stored : DEFAULT_FACTOR;
+        } catch {
+            return DEFAULT_FACTOR;
+        }
+    }
+
+    function rememberPreferredFactor(factor) {
+        if (Number.isFinite(factor) && factor > 0) {
+            try {
+                localStorage.setItem('eventSetupPreferredFactor', String(factor));
+            } catch (error) {
+                console.warn('Could not persist the preferred PCS factor:', error);
+            }
+        }
+    }
 
     async function initializeFirebase() {
         try {
@@ -356,6 +422,185 @@
         return skaters;
     }
 
+    function parseProtocolURLs(rawValue) {
+        return [...new Set(rawValue
+            .split(/[\n,\s]+/)
+            .map(value => value.trim())
+            .filter(Boolean)
+            .filter(value => {
+                try {
+                    const url = new URL(value);
+                    return url.protocol === 'http:' || url.protocol === 'https:';
+                } catch {
+                    return false;
+                }
+            }))];
+    }
+
+    window.openProtocolImport = function() {
+        const modal = document.getElementById('protocol-import-modal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        document.getElementById('protocol-url-list').focus();
+    };
+
+    window.closeProtocolImport = function(preserveQueue = false) {
+        if (protocolQueueActive && !preserveQueue) {
+            protocolQueueActive = false;
+            protocolQueue = [];
+            protocolQueueIndex = -1;
+        }
+        const modal = document.getElementById('protocol-import-modal');
+        modal.classList.add('hidden');
+        modal.classList.remove('flex');
+    };
+
+    function renderProtocolQueue() {
+        const list = document.getElementById('protocol-queue-list');
+        list.innerHTML = '';
+        list.classList.remove('hidden');
+
+        protocolQueue.forEach((item, index) => {
+            const statusClasses = {
+                pending: 'bg-slate-100 text-slate-600',
+                parsing: 'bg-indigo-100 text-indigo-700',
+                review: 'bg-amber-100 text-amber-700',
+                done: 'bg-emerald-100 text-emerald-700',
+                skipped: 'bg-slate-100 text-slate-500',
+                failed: 'bg-rose-100 text-rose-700'
+            };
+            const row = document.createElement('div');
+            row.className = `flex items-center gap-3 rounded-xl border border-slate-200 p-3 ${index === protocolQueueIndex ? 'ring-2 ring-indigo-200' : ''}`;
+            row.innerHTML = `
+                <span class="text-xs font-black text-slate-400 w-6">${index + 1}</span>
+                <span class="flex-1 truncate text-sm font-semibold text-slate-700" title="${item.url.replace(/"/g, '&quot;')}">${item.url.replace(/</g, '&lt;').replace(/>/g, '&gt;')}</span>
+                <span class="text-[10px] font-black uppercase tracking-wider rounded-full px-2 py-1 ${statusClasses[item.status]}">${item.status}</span>
+            `;
+            list.appendChild(row);
+        });
+    }
+
+    window.startProtocolQueue = function() {
+        const rawValue = document.getElementById('protocol-url-list').value;
+        const urls = parseProtocolURLs(rawValue);
+        const error = document.getElementById('protocol-url-error');
+
+        if (urls.length === 0) {
+            error.textContent = 'Please enter at least one valid HTTP or HTTPS PDF URL.';
+            error.classList.remove('hidden');
+            return;
+        }
+
+        error.classList.add('hidden');
+        protocolQueue = urls.map(url => ({ url, status: 'pending', error: '' }));
+        protocolQueueIndex = 0;
+        protocolQueueActive = true;
+        renderProtocolQueue();
+        document.getElementById('protocol-url-list').disabled = true;
+        document.getElementById('start-queue-btn').disabled = true;
+        document.getElementById('start-queue-btn').textContent = 'Queue Running...';
+        closeProtocolImport(true);
+        processNextProtocolQueueItem();
+    };
+
+    async function processNextProtocolQueueItem() {
+        if (!protocolQueueActive) return;
+
+        if (protocolQueueIndex >= protocolQueue.length) {
+            protocolQueueActive = false;
+            protocolQueueIndex = -1;
+            document.getElementById('save-db-btn').innerText = 'Save Roster Updates';
+            openProtocolImport();
+            renderProtocolQueue();
+            document.getElementById('protocol-url-list').disabled = false;
+            document.getElementById('start-queue-btn').disabled = false;
+            document.getElementById('start-queue-btn').textContent = 'Start Queue';
+            return;
+        }
+
+        const item = protocolQueue[protocolQueueIndex];
+        item.status = 'parsing';
+        renderProtocolQueue();
+        document.getElementById('loading-overlay').style.display = 'flex';
+        document.getElementById('loading-msg').innerText = `Fetching queue item ${protocolQueueIndex + 1} of ${protocolQueue.length}...`;
+
+        let shouldContinueAfterFailure = false;
+        try {
+            const response = await fetch(item.url, { credentials: 'omit' });
+            if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
+
+            const contentType = response.headers.get('content-type') || '';
+            if (!contentType.includes('pdf') && !item.url.toLowerCase().split('?')[0].endsWith('.pdf')) {
+                throw new Error('The URL did not return a PDF document.');
+            }
+
+            const blob = await response.blob();
+            await reviewPDFData(await blob.arrayBuffer(), item.url, { queueItem: item, sourceUrl: item.url });
+        } catch (error) {
+            console.error(error);
+            item.status = 'failed';
+            item.error = error.message;
+            renderProtocolQueue();
+            alert(`無法解析第 ${protocolQueueIndex + 1} 筆 PDF：\n${error.message}\n\n來源網站可能未允許瀏覽器跨域讀取。`);
+            shouldContinueAfterFailure = true;
+        } finally {
+            document.getElementById('loading-overlay').style.display = 'none';
+            if (shouldContinueAfterFailure) {
+                protocolQueueIndex++;
+                processNextProtocolQueueItem();
+            }
+        }
+    }
+
+    async function reviewPDFData(arrayBuffer, sourceName, options = {}) {
+        document.getElementById('loading-msg').innerText = 'Decoding PDF & Aligning Tables...';
+        const rawText = await extractTextFromPDF(arrayBuffer);
+
+        document.getElementById('loading-msg').innerText = 'Parsing ISU Scores & Elements...';
+        const parsedSkaters = parseISUProtocol(rawText);
+        if (parsedSkaters.length === 0) throw new Error("No Skater data found in this PDF.");
+
+        closePDFReview(false);
+        const defaultName = document.getElementById('build-comp-name').value.trim()
+            || sourceName.replace(/\.pdf(?:\?.*)?$/i, '').split('/').pop()
+            || 'ISU Event';
+
+        pendingPDFImport = {
+            parsedSkaters,
+            objectUrl: options.objectUrl || null,
+            queueItem: options.queueItem || null
+        };
+        if (pendingPDFImport.queueItem) pendingPDFImport.queueItem.status = 'review';
+        renderProtocolQueue();
+        renderPDFPreview(options.sourceUrl || options.objectUrl);
+        document.getElementById('pdf-review-file').textContent = sourceName;
+        document.getElementById('pdf-review-count').textContent =
+            `${parsedSkaters.length} skater${parsedSkaters.length === 1 ? '' : 's'} parsed`;
+        document.getElementById('pdf-event-name').value = defaultName;
+        document.getElementById('pdf-factor').value = getPreferredFactor();
+        document.getElementById('pdf-event-name-error').classList.add('hidden');
+        document.getElementById('pdf-review-secondary-btn').textContent =
+            pendingPDFImport.queueItem ? 'Skip & Continue' : 'Cancel';
+
+        const modal = document.getElementById('pdf-review-modal');
+        modal.classList.remove('hidden');
+        modal.classList.add('flex');
+        document.getElementById('pdf-event-name').focus();
+    }
+
+    function renderPDFPreview(sourceUrl) {
+        const loading = document.getElementById('pdf-preview-loading');
+        const iframe = document.getElementById('pdf-preview');
+        iframe.removeAttribute('src');
+        loading.classList.remove('hidden');
+
+        if (sourceUrl) {
+            iframe.src = sourceUrl;
+            loading.classList.add('hidden');
+            iframe.classList.remove('hidden');
+        }
+    }
+
     window.handlePDFUpload = async function(event) {
         const file = event.target.files[0];
         if (!file) return;
@@ -369,36 +614,15 @@
         document.getElementById('loading-overlay').style.display = 'flex';
         document.getElementById('loading-msg').innerText = 'Reading file...';
 
+        let objectUrl = null;
         try {
-            const arrayBuffer = await file.arrayBuffer();
-            document.getElementById('loading-msg').innerText = 'Decoding PDF & Aligning Tables...';
-            const rawText = await extractTextFromPDF(arrayBuffer);
-            
-            document.getElementById('loading-msg').innerText = 'Parsing ISU Scores & Elements...';
-            const parsedSkaters = parseISUProtocol(rawText);
-
-            if (parsedSkaters.length === 0) throw new Error("No Skater data found in this PDF.");
-
-            cancelPDFImport();
-            const objectUrl = URL.createObjectURL(file);
-            const defaultName = document.getElementById('build-comp-name').value.trim()
-                || file.name.replace(/\.pdf$/i, '').trim()
-                || 'ISU Event';
-
-            pendingPDFImport = { parsedSkaters, objectUrl };
-            document.getElementById('pdf-preview').src = objectUrl;
-            document.getElementById('pdf-review-file').textContent = file.name;
-            document.getElementById('pdf-review-count').textContent =
-                `${parsedSkaters.length} skater${parsedSkaters.length === 1 ? '' : 's'} parsed`;
-            document.getElementById('pdf-event-name').value = defaultName;
-            document.getElementById('pdf-event-name-error').classList.add('hidden');
-
-            const modal = document.getElementById('pdf-review-modal');
-            modal.classList.remove('hidden');
-            modal.classList.add('flex');
-            document.getElementById('pdf-event-name').focus();
+            objectUrl = URL.createObjectURL(file);
+            await reviewPDFData(await file.arrayBuffer(), file.name, { objectUrl });
         } catch (error) {
             console.error(error);
+            if (objectUrl && pendingPDFImport?.objectUrl !== objectUrl) {
+                URL.revokeObjectURL(objectUrl);
+            }
             alert("解析 PDF 失敗！請確保上傳的是 ISU 官方標準 Protocol 檔案。\n錯誤: " + error.message);
         } finally {
             document.getElementById('loading-overlay').style.display = 'none';
@@ -406,14 +630,31 @@
         }
     };
 
-    window.cancelPDFImport = function() {
+    function closePDFReview(advanceQueue) {
+        if (pendingPDFImport?.queueItem && protocolQueueActive) {
+            if (advanceQueue) {
+                pendingPDFImport.queueItem.status = 'skipped';
+                protocolQueueIndex++;
+            }
+        }
         if (pendingPDFImport?.objectUrl) URL.revokeObjectURL(pendingPDFImport.objectUrl);
         pendingPDFImport = null;
         document.getElementById('pdf-preview').removeAttribute('src');
+        document.getElementById('pdf-preview').classList.add('hidden');
+        document.getElementById('pdf-preview-loading').textContent = 'Loading PDF preview...';
 
         const modal = document.getElementById('pdf-review-modal');
         modal.classList.add('hidden');
         modal.classList.remove('flex');
+
+        if (protocolQueueActive && advanceQueue) {
+            renderProtocolQueue();
+            processNextProtocolQueueItem();
+        }
+    }
+
+    window.cancelPDFImport = function() {
+        closePDFReview(true);
     };
 
     window.confirmPDFImport = function() {
@@ -427,8 +668,17 @@
 
         if (!pendingPDFImport) return;
 
+        const factor = parseFloat(document.getElementById('pdf-factor').value);
+        if (!Number.isFinite(factor) || factor <= 0) {
+            alert('Please enter a valid PCS factor greater than 0.');
+            document.getElementById('pdf-factor').focus();
+            return;
+        }
+
+        rememberPreferredFactor(factor);
         activeEventName = eventName;
         document.getElementById('build-comp-name').value = eventName;
+        document.getElementById('build-factor').value = factor;
         currentLoadedSkaters = pendingPDFImport.parsedSkaters;
 
         document.getElementById('skater-forms-container').innerHTML = '';
@@ -439,9 +689,12 @@
             renderSingleSkaterForm(skater, true);
         });
 
-        cancelPDFImport();
+        closePDFReview(false);
         setPanelState('builder');
-        alert(`✅ 成功匯入 ${currentLoadedSkaters.length} 位選手資料與官方成績！\n\n確認無誤後請按下最下方的【SAVE ROSTER UPDATES】寫入資料庫。`);
+        if (protocolQueueActive) {
+            document.getElementById('save-db-btn').innerText = 'Save & Continue Queue';
+        }
+        alert(`✅ 成功匯入 ${currentLoadedSkaters.length} 位選手資料與官方成績！\n\n確認無誤後請按下最下方的【SAVE】寫入資料庫。`);
     };
 
     // ==========================================
@@ -456,7 +709,7 @@
                 const data = document.data();
                 const compName = data.competition;
                 if (compName) {
-                    if (!compMap[compName]) compMap[compName] = { count: 0, factor: data.factor || 1.33 };
+                    if (!compMap[compName]) compMap[compName] = { count: 0, factor: data.factor || DEFAULT_FACTOR };
                     compMap[compName].count++;
                 }
             });
@@ -557,7 +810,7 @@
         document.getElementById('event-search').value = '';
         
         document.getElementById('build-comp-name').value = '';
-        document.getElementById('build-factor').value = 1.33;
+        document.getElementById('build-factor').value = getPreferredFactor();
         document.getElementById('skater-forms-container').innerHTML = '';
         document.getElementById('editor-status').classList.add('hidden');
         document.getElementById('delete-btn').classList.add('hidden');
@@ -576,7 +829,7 @@
         }
         activeEventName = compName;
         document.getElementById('build-comp-name').value = compName;
-        document.getElementById('build-factor').value = factor || 1.33;
+        document.getElementById('build-factor').value = factor || getPreferredFactor();
         
         document.getElementById('editor-status').classList.remove('hidden');
         document.getElementById('delete-btn').classList.remove('hidden');
@@ -878,6 +1131,8 @@
         const factor = parseFloat(document.getElementById('build-factor').value);
 
         if (!compName) return alert("Please enter the Event Name.");
+        if (!Number.isFinite(factor) || factor <= 0) return alert("Please enter a valid PCS factor greater than 0.");
+        rememberPreferredFactor(factor);
 
         const btn = document.getElementById('save-db-btn');
         btn.innerText = "SAVING TO FIRESTORE...";
@@ -958,7 +1213,18 @@
             btn.disabled = false;
             
             await fetchGlobalEvents();
-            loadEventForEdit(compName, factor);
+            await loadEventForEdit(compName, factor);
+
+            if (protocolQueueActive && pendingPDFImport === null) {
+                const queueItem = protocolQueue[protocolQueueIndex];
+                if (queueItem) {
+                    queueItem.status = 'done';
+                    protocolQueueIndex++;
+                }
+                renderProtocolQueue();
+                document.getElementById('save-db-btn').innerText = 'Save Roster Updates';
+                processNextProtocolQueueItem();
+            }
 
         } catch (error) {
             console.error("儲存失敗:", error);
