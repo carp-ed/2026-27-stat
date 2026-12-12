@@ -145,7 +145,7 @@
             <div class="px-6 py-4 border-b border-slate-200 flex items-center justify-between shrink-0">
                 <div>
                     <h2 id="protocol-import-title" class="text-xl font-black text-slate-800">Import Protocol Queue</h2>
-                    <p class="text-sm text-slate-500 font-semibold mt-1">Paste one PDF URL per line. Each protocol will be reviewed before saving. The PDF host must allow browser access (CORS).</p>
+                    <p class="text-sm text-slate-500 font-semibold mt-1">Paste one PDF URL per line. Each protocol will be reviewed before saving. URLs are fetched directly when CORS permits it; otherwise, a configured PDF proxy is used.</p>
                 </div>
                 <button type="button" onclick="closeProtocolImport()" class="text-2xl text-slate-400 hover:text-slate-700 px-2" aria-label="Close">&times;</button>
             </div>
@@ -247,6 +247,7 @@
     let protocolQueueActive = false;
 
     const DEFAULT_FACTOR = 1.33;
+    const PDF_PROXY_URL = '';
 
     function getPreferredFactor() {
         try {
@@ -526,28 +527,51 @@
 
         let shouldContinueAfterFailure = false;
         try {
-            const response = await fetch(item.url, { credentials: 'omit' });
-            if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
-
-            const contentType = response.headers.get('content-type') || '';
-            if (!contentType.includes('pdf') && !item.url.toLowerCase().split('?')[0].endsWith('.pdf')) {
-                throw new Error('The URL did not return a PDF document.');
-            }
-
-            const blob = await response.blob();
+            const blob = await fetchProtocolPDF(item.url);
             await reviewPDFData(await blob.arrayBuffer(), item.url, { queueItem: item, sourceUrl: item.url });
         } catch (error) {
             console.error(error);
             item.status = 'failed';
             item.error = error.message;
             renderProtocolQueue();
-            alert(`無法解析第 ${protocolQueueIndex + 1} 筆 PDF：\n${error.message}\n\n來源網站可能未允許瀏覽器跨域讀取。`);
+            alert(`無法解析第 ${protocolQueueIndex + 1} 筆 PDF：\n${error.message}`);
             shouldContinueAfterFailure = true;
         } finally {
             document.getElementById('loading-overlay').style.display = 'none';
             if (shouldContinueAfterFailure) {
                 protocolQueueIndex++;
                 processNextProtocolQueueItem();
+            }
+        }
+
+        async function fetchProtocolPDF(url) {
+            const fetchPDF = async (requestUrl) => {
+                const response = await fetch(requestUrl, { credentials: 'omit' });
+                if (!response.ok) throw new Error(`HTTP ${response.status} ${response.statusText}`);
+
+                const contentType = response.headers.get('content-type') || '';
+                if (!contentType.includes('pdf') && !url.toLowerCase().split('?')[0].endsWith('.pdf')) {
+                    throw new Error('The URL did not return a PDF document.');
+                }
+
+                return response.blob();
+            };
+
+            try {
+                return await fetchPDF(url);
+            } catch (directError) {
+                if (!PDF_PROXY_URL) {
+                    throw new Error(
+                        `無法直接讀取 PDF。來源網站可能未允許瀏覽器跨域讀取（CORS）。${directError.message}`
+                    );
+                }
+
+                const proxyUrl = `${PDF_PROXY_URL}${encodeURIComponent(url)}`;
+                try {
+                    return await fetchPDF(proxyUrl);
+                } catch (proxyError) {
+                    throw new Error(`直接讀取與 PDF Proxy 都失敗：${proxyError.message}`);
+                }
             }
         }
     }
