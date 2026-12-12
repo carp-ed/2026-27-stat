@@ -263,8 +263,8 @@
         const normalizePlannedElement = (elementName) => elementName
             .split('+')
             .map(part => {
-                const spinMatch = part.match(/^(.*(?:Sp|Sq))(.*)$/);
-                return spinMatch ? spinMatch[1] : part;
+                const elementSuffixMatch = part.match(/^(.*(?:Sp|Sq|Tw|Li|Ds))(.*)$/i);
+                return elementSuffixMatch ? elementSuffixMatch[1] : part;
             })
             .join('+');
 
@@ -322,7 +322,9 @@
                 const infoStr = extractProtocolInfo(elMatch[2]);
                 
                 currentSkater.planned_elements.push(normalizePlannedElement(elName));
-                currentSkater.planned_info.push(infoStr);
+                currentSkater.planned_info.push(scores[0] === 0
+                    ? [infoStr, 'NV'].filter(Boolean).join(', ')
+                    : infoStr);
                 currentSkater.planned_falls.push(hasFall);
 
                 if (scores.length >= 3) {
