@@ -153,6 +153,32 @@
         return str.trim().split(/[\s,]+/).map(n => parseFloat(n)).filter(n => !isNaN(n));
     }
 
+    function getJudgeComparison(sData) {
+        const comparison = sData.judge_comparison;
+        if (!comparison || typeof comparison !== 'object' || comparison.enabled !== true) return null;
+        const seat = parseInt(comparison.seat, 10);
+        if (!Number.isInteger(seat) || seat < 1 || seat > 9) return null;
+        if (comparison.competition && comparison.competition !== sData.competition) return null;
+        return seat;
+    }
+
+    function getComparisonScore(sData, type, key, idx) {
+        const judgeSeat = getJudgeComparison(sData);
+        if (judgeSeat) {
+            const scores = type === 'elem'
+                ? sData.official_elements?.[idx]?.judges
+                : sData.official_pcs?.[key];
+            const score = Number(scores?.[judgeSeat - 1]);
+            if (Number.isFinite(score)) return score;
+        }
+
+        if (type === 'elem') {
+            const goe = parseFloat(sData.elements?.[idx]?.goe);
+            return Number.isFinite(goe) ? goe : 0;
+        }
+        return parseFloat(sData.pcs?.[key] || 0);
+    }
+
     function getHighlightedDiff(origStr, currStr) {
         if (!origStr) return currStr;
         if (origStr === currStr) return currStr;
@@ -230,6 +256,7 @@
                 const manualFlags = sData.manual_flags || []; 
                 const manualNotes = sData.manual_notes || []; 
                 const lackInfoFlags = sData.lack_info_flags || [];
+                const judgeSeat = getJudgeComparison(sData);
 
                 (sData.elements || []).forEach((el, idx) => {
                     if (!el.name || el.name.trim() === '') return;
@@ -239,7 +266,7 @@
                     const isManualNote = manualNotes.includes(noteKey);
                     const isLackInfo = lackInfoFlags.includes(noteKey);
                     
-                    const myEv = el.goe !== null ? parseFloat(el.goe) : 0;
+                    const myEv = getComparisonScore(sData, 'elem', null, idx);
                     const parsedOff = parseEvString((offStats.elements && offStats.elements[idx]) ? offStats.elements[idx] : '');
                     const st = calcStats(parsedOff);
 
@@ -262,6 +289,7 @@
                             skaterLabel: `#${stn} ${sData.skater}`,
                             type: 'TES', id: el.id || (idx + 1),
                             nameHtml: getHighlightedDiff(origElements[idx] ? origElements[idx].name : el.name, el.name),
+                            scoreLabel: judgeSeat ? `Judge J${judgeSeat} EV` : 'My EV',
                             myEv: myEv, offMean: st.mean || '-',
                             diff: st.mean !== '' ? (diffVal > 0 ? `+${diffVal}` : diffVal) : '-',
                             noteKey: noteKey,
@@ -279,7 +307,7 @@
                 let isOffPcsValid = false;
 
                 keys.forEach(key => {
-                    myTotal += parseFloat((sData.pcs || {})[key] || 0);
+                    myTotal += getComparisonScore(sData, 'pcs', key);
                     const st = calcStats(parseEvString((offStats.pcs && offStats.pcs[key]) ? offStats.pcs[key] : ''));
                     if (st.mean !== '') { offTotal += parseFloat(st.mean); isOffPcsValid = true; }
                 });
@@ -306,6 +334,7 @@
                     flaggedItemsByComp[comp].push({
                         skaterId: skaterId, skaterLabel: `#${stn} ${sData.skater}`,
                         type: 'PCS', id: 'TOTAL', nameHtml: 'Program Components (Sum)',
+                        scoreLabel: judgeSeat ? `Judge J${judgeSeat} EV` : 'My EV',
                         myEv: myTotal.toFixed(2), offMean: isOffPcsValid ? offTotal.toFixed(2) : '-',
                         diff: isOffPcsValid ? (pcsDiff > 0 ? `+${pcsDiff}` : pcsDiff) : '-',
                         noteKey: pcsNoteKey, existingNote: flagNotes[pcsNoteKey] || '',
@@ -405,7 +434,7 @@
                     </div>
                     
                     <div class="flex gap-4 text-sm bg-slate-50 p-3 rounded-lg border border-slate-200 inline-flex">
-                        <div class="flex flex-col"><span class="text-[10px] text-slate-400 font-bold uppercase">My EV</span><span class="font-bold text-slate-700 text-base">${item.myEv}</span></div>
+                        <div class="flex flex-col"><span class="text-[10px] text-slate-400 font-bold uppercase">${item.scoreLabel}</span><span class="font-bold text-slate-700 text-base">${item.myEv}</span></div>
                         <div class="w-px bg-slate-200"></div>
                         <div class="flex flex-col"><span class="text-[10px] text-slate-400 font-bold uppercase">Off. Mean</span><span class="font-bold text-green-700 text-base">${item.offMean}</span></div>
                         <div class="w-px bg-slate-200"></div>
