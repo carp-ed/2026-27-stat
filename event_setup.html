@@ -358,7 +358,7 @@
             if (!line) continue;
 
             // 相容原本的 3 碼 NOC，以及 AIN1、AIN2 等特殊編碼
-            const skaterMatch = line.match(/^(\d+)\s*([\p{L}\p{M}\p{N}.\-'\/\s]+?)\s*((?:[^\s\d]{3}|AIN\d+))\s+(\d+)\s+[\d\.]+/iu);
+            const skaterMatch = line.match(/^(\d+)\s*([\p{L}\p{M}\p{N}.\-'\/()\s]+?)\s*((?:[^\s\d]{3}|AIN\d+))\s+(\d+)\s+[\d\.]+/iu);
             if (skaterMatch) {
                 if (currentSkater) skaters.push(currentSkater);
                 currentSkater = {
