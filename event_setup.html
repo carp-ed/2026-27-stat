@@ -508,14 +508,7 @@
         if (!protocolQueueActive) return;
 
         if (protocolQueueIndex >= protocolQueue.length) {
-            protocolQueueActive = false;
-            protocolQueueIndex = -1;
-            document.getElementById('save-db-btn').innerText = 'Save Roster Updates';
-            openProtocolImport();
-            renderProtocolQueue();
-            document.getElementById('protocol-url-list').disabled = false;
-            document.getElementById('start-queue-btn').disabled = false;
-            document.getElementById('start-queue-btn').textContent = 'Start Queue';
+            finishProtocolQueue();
             return;
         }
 
@@ -542,6 +535,18 @@
                 protocolQueueIndex++;
                 processNextProtocolQueueItem();
             }
+        }
+
+        function finishProtocolQueue() {
+            protocolQueueActive = false;
+            protocolQueueIndex = -1;
+            document.getElementById('save-db-btn').innerText = 'Save Roster Updates';
+            document.getElementById('protocol-url-list').disabled = false;
+            document.getElementById('start-queue-btn').disabled = false;
+            document.getElementById('start-queue-btn').textContent = 'Start Queue';
+            renderProtocolQueue();
+            closeProtocolImport(true);
+            alert(`✅ 已完成 ${protocolQueue.length} 筆 Protocol 匯入。`);
         }
 
         async function fetchProtocolPDF(url) {
@@ -585,9 +590,12 @@
         if (parsedSkaters.length === 0) throw new Error("No Skater data found in this PDF.");
 
         closePDFReview(false);
-        const defaultName = document.getElementById('build-comp-name').value.trim()
-            || sourceName.replace(/\.pdf(?:\?.*)?$/i, '').split('/').pop()
-            || 'ISU Event';
+        const sourceFileName = sourceName.replace(/\.pdf(?:\?.*)?$/i, '').split('/').pop();
+        const defaultName = options.queueItem
+            ? sourceFileName || 'ISU Event'
+            : document.getElementById('build-comp-name').value.trim()
+                || sourceFileName
+                || 'ISU Event';
 
         pendingPDFImport = {
             parsedSkaters,
