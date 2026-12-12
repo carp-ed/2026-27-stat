@@ -102,10 +102,22 @@
         return Number.isInteger(stored) && stored >= 1 && stored <= 9 ? stored : 1;
     }
 
+    function getSavedJudgeComparison(skaters) {
+        const saved = skaters.find(skater => skater.judge_comparison)?.judge_comparison;
+        if (!saved || typeof saved !== 'object') return null;
+        const competition = skaters[0]?.competition || '';
+        if (saved.competition && saved.competition !== competition) return null;
+        const seat = parseInt(saved.seat, 10);
+        return {
+            enabled: saved.enabled === true,
+            seat: Number.isInteger(seat) && seat >= 1 && seat <= 9 ? seat : getStoredJudgeSeat()
+        };
+    }
+
     function updateJudgeComparison(enabled) {
         judgeComparisonEnabled = Boolean(enabled);
         document.getElementById('judge-seat-selector').disabled = !judgeComparisonEnabled;
-        if (currentSkatersData.length > 0) renderBatchView(currentSkatersData);
+        if (currentSkatersData.length > 0) renderBatchView(currentSkatersData, false);
     }
 
     document.getElementById('judge-comparison-toggle').addEventListener('change', (event) => {
@@ -117,7 +129,7 @@
         if (!Number.isInteger(seat) || seat < 1 || seat > 9) return;
         selectedJudgeSeat = seat;
         localStorage.setItem('viewRecordsJudgeSeat', String(seat));
-        if (currentSkatersData.length > 0) renderBatchView(currentSkatersData);
+        if (currentSkatersData.length > 0) renderBatchView(currentSkatersData, false);
     });
 
     // 背景抓取資料，不再自己渲染選單
@@ -161,9 +173,19 @@
         }
     });
 
-    function renderBatchView(skatersArray) {
+    function renderBatchView(skatersArray, applySavedComparison = true) {
         currentSkatersData = skatersArray;
-        selectedJudgeSeat = getStoredJudgeSeat();
+        if (applySavedComparison) {
+            const savedJudgeComparison = getSavedJudgeComparison(skatersArray);
+            if (savedJudgeComparison) {
+                judgeComparisonEnabled = savedJudgeComparison.enabled;
+                selectedJudgeSeat = savedJudgeComparison.seat;
+                localStorage.setItem('viewRecordsJudgeSeat', String(selectedJudgeSeat));
+            } else {
+                judgeComparisonEnabled = false;
+                selectedJudgeSeat = getStoredJudgeSeat();
+            }
+        }
         document.getElementById('judge-seat-selector').value = String(selectedJudgeSeat);
         document.getElementById('judge-seat-selector').disabled = !judgeComparisonEnabled;
         document.getElementById('judge-comparison-toggle').checked = judgeComparisonEnabled;
