@@ -16,13 +16,31 @@
     
     .text-modified { color: #b45309; font-weight: 800; }
     .flagged-num { background-color: #dc2626 !important; color: white !important; font-weight: 900 !important; font-size: 16px; }
+    .selected-judge-column { background-color: #ede9fe !important; color: #6d28d9 !important; font-weight: 900 !important; }
   </style>
 </head>
 <body class="p-6 h-screen flex flex-col box-border">
 
-  <h1 class="text-3xl font-bold text-center text-blue-800 mb-6 flex items-center justify-center gap-3 shrink-0">
-      <span class="text-4xl">📄</span> Read-Only View (Detailed J1-Jn)
-  </h1>
+  <div class="flex flex-wrap items-center justify-center gap-4 mb-6 shrink-0">
+    <h1 class="text-3xl font-bold text-center text-blue-800 flex items-center justify-center gap-3">
+        <span class="text-4xl">📄</span> Read-Only View (Detailed J1-Jn)
+    </h1>
+    <label class="flex items-center gap-2 bg-purple-50 border border-purple-200 rounded-lg px-3 py-2 text-sm font-bold text-purple-800">
+      <input type="checkbox" id="judge-comparison-toggle" class="w-4 h-4 accent-purple-600 cursor-pointer">
+      <span>啟用 Judge 比對</span>
+      <select id="judge-seat-selector" disabled class="bg-white border border-purple-300 rounded px-2 py-1 font-black text-purple-900 outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed">
+        <option value="1">J1</option>
+        <option value="2">J2</option>
+        <option value="3">J3</option>
+        <option value="4">J4</option>
+        <option value="5">J5</option>
+        <option value="6">J6</option>
+        <option value="7">J7</option>
+        <option value="8">J8</option>
+        <option value="9">J9</option>
+      </select>
+    </label>
+  </div>
 
   <!-- 瘦身：移除 grid 佈局，直接滿版滿寬 -->
   <div class="flex-1 overflow-hidden w-full relative">
@@ -54,6 +72,9 @@
     let groupedByComp = {};
     let isDataLoaded = false;
     let pendingComp = null; // 處理廣播比資料先到的時差問題
+    let judgeComparisonEnabled = false;
+    let selectedJudgeSeat = 1;
+    let currentSkatersData = [];
 
     function parseEvString(str) {
         if(!str) return [];
@@ -64,16 +85,40 @@
         if (!arr || arr.length === 0) return Array(maxN).fill('<td class="text-slate-300 bg-slate-50/50">-</td>').join('');
         let html = '';
         for(let i=0; i<maxN; i++) {
+            const selectedClass = judgeComparisonEnabled && i + 1 === selectedJudgeSeat ? 'selected-judge-column' : 'bg-slate-50/50';
             if (i < arr.length) {
                 let val = arr[i];
                 let displayVal = isDecimal ? val.toFixed(2) : Math.round(val);
-                html += `<td class="font-semibold text-slate-700 bg-slate-50/50">${displayVal}</td>`;
+                html += `<td class="font-semibold text-slate-700 ${selectedClass}">${displayVal}</td>`;
             } else {
-                html += `<td class="text-slate-300 bg-slate-50/50">-</td>`;
+                html += `<td class="text-slate-300 ${selectedClass}"></td>`;
             }
         }
         return html;
     }
+
+    function getStoredJudgeSeat() {
+        const stored = parseInt(localStorage.getItem('viewRecordsJudgeSeat'), 10);
+        return Number.isInteger(stored) && stored >= 1 && stored <= 9 ? stored : 1;
+    }
+
+    function updateJudgeComparison(enabled) {
+        judgeComparisonEnabled = Boolean(enabled);
+        document.getElementById('judge-seat-selector').disabled = !judgeComparisonEnabled;
+        if (currentSkatersData.length > 0) renderBatchView(currentSkatersData);
+    }
+
+    document.getElementById('judge-comparison-toggle').addEventListener('change', (event) => {
+        updateJudgeComparison(event.target.checked);
+    });
+
+    document.getElementById('judge-seat-selector').addEventListener('change', (event) => {
+        const seat = parseInt(event.target.value, 10);
+        if (!Number.isInteger(seat) || seat < 1 || seat > 9) return;
+        selectedJudgeSeat = seat;
+        localStorage.setItem('viewRecordsJudgeSeat', String(seat));
+        if (currentSkatersData.length > 0) renderBatchView(currentSkatersData);
+    });
 
     // 背景抓取資料，不再自己渲染選單
     async function loadAllData() {
@@ -117,6 +162,11 @@
     });
 
     function renderBatchView(skatersArray) {
+        currentSkatersData = skatersArray;
+        selectedJudgeSeat = getStoredJudgeSeat();
+        document.getElementById('judge-seat-selector').value = String(selectedJudgeSeat);
+        document.getElementById('judge-seat-selector').disabled = !judgeComparisonEnabled;
+        document.getElementById('judge-comparison-toggle').checked = judgeComparisonEnabled;
         document.getElementById('skater-info-banner').style.display = 'none';
         const container = document.getElementById('batch-container');
         container.innerHTML = '';
@@ -142,7 +192,10 @@
             if (maxN === 0) maxN = 5;
 
             let judgeHeaders = '';
-            for(let i=1; i<=maxN; i++) judgeHeaders += `<th width="6%">J${i}</th>`;
+            for(let i=1; i<=maxN; i++) {
+                const selectedClass = judgeComparisonEnabled && i === selectedJudgeSeat ? 'selected-judge-column' : '';
+                judgeHeaders += `<th width="6%" class="${selectedClass}">J${i}</th>`;
+            }
 
             let tesHtml = '';
             (data.elements || []).forEach((el, idx) => {
@@ -156,8 +209,9 @@
                 const origName = (data.original_elements && data.original_elements[idx]) ? data.original_elements[idx].name : el.name;
                 const nameHtml = (el.name !== origName) ? `<span class="text-modified" title="Original: ${origName}">${el.name}</span>` : el.name;
                 
+                const comparisonValue = judgeComparisonEnabled ? offVals[selectedJudgeSeat - 1] : myGoe;
                 let isFlagged = false;
-                if (myGoe !== null && mean !== null && Math.abs(myGoe - mean) > 2.00) isFlagged = true;
+                if (comparisonValue !== undefined && mean !== null && Math.abs(comparisonValue - mean) > 2.00) isFlagged = true;
                 
                 let numClass = isFlagged ? 'flagged-num' : 'text-slate-500 font-bold bg-slate-50';
                 let judgeTds = generateJudgeTds(offVals, maxN, false);
@@ -166,9 +220,9 @@
                     <tr>
                         <td class="${numClass}">${el.id || (idx + 1)}</td>
                         <td class="text-left font-bold text-slate-800 tracking-wide pl-4">${nameHtml}</td>
-                        <td>${el.fall ? '<span class="text-red-600 font-black">F</span>' : '-'}</td>
-                        <td class="text-slate-500 text-xs">${el.info || '-'}</td>
-                        <td class="bg-self">${myGoe !== null ? myGoe : '-'}</td>
+                        <td>${el.fall ? '<span class="text-red-600 font-black">F</span>' : ''}</td>
+                        <td class="text-slate-500 text-xs">${el.info || ''}</td>
+                        ${judgeComparisonEnabled ? '' : `<td class="bg-self">${myGoe !== null ? myGoe : '-'}</td>`}
                         ${judgeTds}
                         <td class="font-black text-blue-800 text-base bg-blue-50/30">${mean !== null ? mean.toFixed(2) : '-'}</td>
                     </tr>
@@ -196,11 +250,12 @@
                 if (mean !== null && !isNaN(mean)) { sumMeanPcs += mean; validMeanCount++; }
 
                 let judgeTds = generateJudgeTds(offVals, maxN, true);
+                const comparisonValue = judgeComparisonEnabled ? offVals[selectedJudgeSeat - 1] : myVal;
                 
                 pcsHtml += `
                     <tr class="bg-slate-50 border-t-[3px] border-slate-300">
                         <td class="text-left font-black text-slate-800 uppercase tracking-widest pl-4">${labels[idx]}</td>
-                        <td class="bg-self">${myVal > 0 ? myVal.toFixed(2) : '-'}</td>
+                        ${judgeComparisonEnabled ? '' : `<td class="bg-self">${myVal > 0 ? myVal.toFixed(2) : '-'}</td>`}
                         ${judgeTds}
                         <td class="font-black text-blue-800 text-base bg-blue-50/30">${mean !== null ? mean.toFixed(2) : '-'}</td>
                     </tr>
@@ -219,8 +274,11 @@
 
             let totalJudgeTds = generateJudgeTds(totalsArray, maxN, true);
             let totalLabelClass = 'font-black text-slate-900 uppercase tracking-widest text-right pr-6 py-3';
-            if (validMeanCount === 3 && sumMyPcs > 0) {
-                let totalDiff = sumMyPcs - sumMeanPcs;
+            const comparisonTotal = judgeComparisonEnabled
+                ? totalsArray[selectedJudgeSeat - 1]
+                : sumMyPcs;
+            if (validMeanCount === 3 && comparisonTotal > 0) {
+                let totalDiff = comparisonTotal - sumMeanPcs;
                 if (Math.abs(totalDiff) > 4.50) {
                     totalLabelClass = 'font-black text-red-600 uppercase tracking-widest text-right pr-6 py-3 flex items-center justify-end gap-2';
                     totalLabelClass += `" ><span class="text-xl">🚩</span> TOTAL SCORE`;
@@ -236,7 +294,7 @@
                     <td class="${totalLabelClass.replace('TOTAL SCORE', '')}">
                         ${totalLabelClass.includes('🚩') ? '<span class="text-xl">🚩</span> TOTAL SCORE' : 'TOTAL SCORE'}
                     </td>
-                    <td class="bg-self py-3">${sumMyPcs > 0 ? sumMyPcs.toFixed(2) : '-'}</td>
+                    ${judgeComparisonEnabled ? '' : `<td class="bg-self py-3">${sumMyPcs > 0 ? sumMyPcs.toFixed(2) : '-'}</td>`}
                     ${totalJudgeTds}
                     <td class="font-black text-blue-900 text-lg py-3 bg-blue-100/50">${validMeanCount === 3 ? sumMeanPcs.toFixed(2) : '-'}</td>
                 </tr>
@@ -259,7 +317,7 @@
                                 <tr>
                                     <th width="4%">#</th><th width="24%" class="text-left pl-4">Executed Element</th>
                                     <th width="4%">Fall</th><th width="6%">Info</th>
-                                    <th width="6%" class="text-indigo-700 bg-indigo-50">My EV</th>
+                                    ${judgeComparisonEnabled ? '' : '<th width="6%" class="text-indigo-700 bg-indigo-50">My EV</th>'}
                                     ${judgeHeaders}
                                     <th width="8%" class="text-blue-700 bg-blue-50">Mean</th>
                                 </tr>
@@ -272,7 +330,7 @@
                             <thead>
                                 <tr>
                                     <th width="44%" class="text-left pl-4">Program Components</th>
-                                    <th width="6%" class="text-indigo-700 bg-indigo-50">My EV</th>
+                                    ${judgeComparisonEnabled ? '' : '<th width="6%" class="text-indigo-700 bg-indigo-50">My EV</th>'}
                                     ${judgeHeaders}
                                     <th width="8%" class="text-blue-700 bg-blue-50">Mean</th>
                                 </tr>
