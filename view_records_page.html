@@ -25,21 +25,9 @@
     <h1 class="text-3xl font-bold text-center text-blue-800 flex items-center justify-center gap-3">
         <span class="text-4xl">📄</span> Read-Only View (Detailed J1-Jn)
     </h1>
-    <label class="flex items-center gap-2 bg-purple-50 border border-purple-200 rounded-lg px-3 py-2 text-sm font-bold text-purple-800">
-      <input type="checkbox" id="judge-comparison-toggle" class="w-4 h-4 accent-purple-600 cursor-pointer">
-      <span>啟用 Judge 比對</span>
-      <select id="judge-seat-selector" disabled class="bg-white border border-purple-300 rounded px-2 py-1 font-black text-purple-900 outline-none disabled:bg-slate-100 disabled:text-slate-400 disabled:cursor-not-allowed">
-        <option value="1">J1</option>
-        <option value="2">J2</option>
-        <option value="3">J3</option>
-        <option value="4">J4</option>
-        <option value="5">J5</option>
-        <option value="6">J6</option>
-        <option value="7">J7</option>
-        <option value="8">J8</option>
-        <option value="9">J9</option>
-      </select>
-    </label>
+    <div id="judge-comparison-badge" class="hidden bg-purple-50 border border-purple-200 rounded-lg px-3 py-2 text-sm font-black text-purple-800">
+      Judge 比對：<span id="judge-seat-label">J1</span>
+    </div>
   </div>
 
   <!-- 瘦身：移除 grid 佈局，直接滿版滿寬 -->
@@ -114,24 +102,6 @@
         };
     }
 
-    function updateJudgeComparison(enabled) {
-        judgeComparisonEnabled = Boolean(enabled);
-        document.getElementById('judge-seat-selector').disabled = !judgeComparisonEnabled;
-        if (currentSkatersData.length > 0) renderBatchView(currentSkatersData, false);
-    }
-
-    document.getElementById('judge-comparison-toggle').addEventListener('change', (event) => {
-        updateJudgeComparison(event.target.checked);
-    });
-
-    document.getElementById('judge-seat-selector').addEventListener('change', (event) => {
-        const seat = parseInt(event.target.value, 10);
-        if (!Number.isInteger(seat) || seat < 1 || seat > 9) return;
-        selectedJudgeSeat = seat;
-        localStorage.setItem('viewRecordsJudgeSeat', String(seat));
-        if (currentSkatersData.length > 0) renderBatchView(currentSkatersData, false);
-    });
-
     // 背景抓取資料，不再自己渲染選單
     async function loadAllData() {
         try {
@@ -173,22 +143,18 @@
         }
     });
 
-    function renderBatchView(skatersArray, applySavedComparison = true) {
+    function renderBatchView(skatersArray) {
         currentSkatersData = skatersArray;
-        if (applySavedComparison) {
-            const savedJudgeComparison = getSavedJudgeComparison(skatersArray);
-            if (savedJudgeComparison) {
-                judgeComparisonEnabled = savedJudgeComparison.enabled;
-                selectedJudgeSeat = savedJudgeComparison.seat;
-                localStorage.setItem('viewRecordsJudgeSeat', String(selectedJudgeSeat));
-            } else {
-                judgeComparisonEnabled = false;
-                selectedJudgeSeat = getStoredJudgeSeat();
-            }
+        const savedJudgeComparison = getSavedJudgeComparison(skatersArray);
+        if (savedJudgeComparison) {
+            judgeComparisonEnabled = savedJudgeComparison.enabled;
+            selectedJudgeSeat = savedJudgeComparison.seat;
+        } else {
+            judgeComparisonEnabled = false;
+            selectedJudgeSeat = getStoredJudgeSeat();
         }
-        document.getElementById('judge-seat-selector').value = String(selectedJudgeSeat);
-        document.getElementById('judge-seat-selector').disabled = !judgeComparisonEnabled;
-        document.getElementById('judge-comparison-toggle').checked = judgeComparisonEnabled;
+        document.getElementById('judge-seat-label').textContent = `J${selectedJudgeSeat}`;
+        document.getElementById('judge-comparison-badge').classList.toggle('hidden', !judgeComparisonEnabled);
         document.getElementById('skater-info-banner').style.display = 'none';
         const container = document.getElementById('batch-container');
         container.innerHTML = '';
