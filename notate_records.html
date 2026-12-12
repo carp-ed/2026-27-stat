@@ -540,6 +540,32 @@
         return String(name || '').toLowerCase().replace(/[^a-z\p{L}]/gu, '');
     }
 
+    function hydrateElementsFromPlan(skater) {
+        const plannedElements = Array.isArray(skater.planned_elements)
+            ? skater.planned_elements
+            : String(skater.planned_elements || '').split(',').map(value => value.trim()).filter(Boolean);
+        const plannedFalls = Array.isArray(skater.planned_falls)
+            ? skater.planned_falls
+            : String(skater.planned_falls || '').split(',').map(value => value.trim().toLowerCase() === 'true');
+        const plannedInfo = Array.isArray(skater.planned_info)
+            ? skater.planned_info
+            : String(skater.planned_info || '').split(',').map(value => value.trim());
+
+        if (plannedElements.length === 0) return;
+
+        const elements = Array.isArray(skater.elements) ? skater.elements : [];
+        skater.elements = plannedElements.map((name, idx) => {
+            const existing = elements[idx] || {};
+            return {
+                id: existing.id || idx + 1,
+                name: existing.name || name,
+                goe: existing.goe ?? null,
+                fall: existing.fall ?? Boolean(plannedFalls[idx]),
+                info: existing.info ?? plannedInfo[idx] ?? ''
+            };
+        });
+    }
+
     window.handleNotatePDFUpload = async function(event) {
         const file = event.target.files[0];
         if (!file) return;
@@ -778,6 +804,7 @@
 
         skatersArray.forEach(data => {
             data.official_stats = data.official_stats || {};
+            hydrateElementsFromPlan(data);
             data.elements = Array.isArray(data.elements) ? data.elements : [];
             const sid = data.id;
             const offElems = Array.isArray(data.official_elements) ? data.official_elements : [];
