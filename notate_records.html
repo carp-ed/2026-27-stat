@@ -86,15 +86,11 @@
         </select>
       </label>
 
-      <!-- 匯出 PC Analysis Chart -->
-      <button onclick="exportPCAnalysisChart()" class="bg-slate-800 hover:bg-slate-900 text-white font-bold px-4 py-2 rounded-lg shadow-sm transition-all flex items-center gap-1.5 text-sm">
-        <span>📊 匯出 PC Analysis Chart</span>
-      </button>
     </div>
   </div>
 
   <!-- 全場偏差統計摘要列 -->
-  <div id="event-summary-bar" class="hidden grid grid-cols-2 md:grid-cols-5 gap-3 mb-4 shrink-0">
+  <div id="event-summary-bar" class="hidden grid grid-cols-2 md:grid-cols-4 gap-3 mb-4 shrink-0">
     <div class="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
       <div class="text-[11px] font-bold text-slate-400 uppercase">已比對選手 / 動作數</div>
       <div class="text-lg font-black text-slate-800 mt-0.5" id="sum-count">0 Skaters / 0 El</div>
@@ -110,10 +106,6 @@
     <div class="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
       <div id="sum-pcs-bias-label" class="text-[11px] font-bold text-slate-400 uppercase">平均 PCS 偏差 (My - Panel)</div>
       <div class="text-lg font-black mt-0.5" id="sum-pcs-bias">--</div>
-    </div>
-    <div class="bg-white p-3 rounded-xl border border-slate-200 shadow-sm">
-      <div class="text-[11px] font-bold text-slate-400 uppercase">平均 PCS 內部極差 (Range)</div>
-      <div class="text-lg font-black text-purple-700 mt-0.5" id="sum-pcs-range">--</div>
     </div>
   </div>
 
@@ -303,8 +295,6 @@
         let oacAlerts = 0;
         let comparedPcs = 0;
         let totalPcsDiff = 0;
-        let totalPcsRange = 0;
-        let pcsRangeCount = 0;
 
         currentSkatersData.forEach(skater => {
             const sid = skater.id;
@@ -326,15 +316,11 @@
 
             });
 
-            const myPcsVals = [];
             ['composition', 'presentation', 'skatingSkills'].forEach(key => {
                 const myVal = parseFloat((skater.pcs || {})[key]);
                 const comparisonValue = judgeComparisonEnabled
                     ? getSelectedJudgeScore(skater.official_pcs?.[key])
                     : myVal;
-                if (comparisonValue !== null && !isNaN(comparisonValue) && comparisonValue > 0) {
-                    myPcsVals.push(comparisonValue);
-                }
 
                 const meanStr = document.getElementById(`mean-pcs-${sid}-${key}`)?.value;
                 if (meanStr !== undefined && meanStr !== '' && comparisonValue !== null && !isNaN(comparisonValue) && comparisonValue > 0) {
@@ -343,12 +329,6 @@
                     skaterHasComparison = true;
                 }
             });
-
-            if (myPcsVals.length === 3) {
-                const range = Math.max(...myPcsVals) - Math.min(...myPcsVals);
-                totalPcsRange += range;
-                pcsRangeCount++;
-            }
 
             if (skaterHasComparison) comparedSkaters++;
         });
@@ -373,9 +353,6 @@
         const pcsBiasEl = document.getElementById('sum-pcs-bias');
         pcsBiasEl.innerText = avgPcsBias !== null ? formatSignedDiff(avgPcsBias) : '--';
         pcsBiasEl.className = `text-lg font-black mt-0.5 ${avgPcsBias === null ? 'text-slate-400' : (avgPcsBias >= 0 ? 'text-indigo-600' : 'text-amber-600')}`;
-
-        const avgRange = pcsRangeCount > 0 ? (totalPcsRange / pcsRangeCount).toFixed(2) : '--';
-        document.getElementById('sum-pcs-range').innerText = avgRange;
 
     }
 
@@ -621,54 +598,6 @@
     };
 
     // ==========================================
-    // 📊 匯出 PC Analysis Chart (對齊 Toolkit 格式)
-    // ==========================================
-    window.exportPCAnalysisChart = function() {
-        if (currentSkatersData.length === 0) return;
-
-        const sorted = [...currentSkatersData].sort((a, b) => (parseInt(a.stn, 10) || 999) - (parseInt(b.stn, 10) || 999));
-        const rows = [["Starting Order/PC", "Skater", "Composition", "Presentation", "Skating Skills", "Variance"]];
-
-        let allMyScores = [];
-
-        for (let order = 1; order <= Math.max(24, sorted.length); order++) {
-            const skater = sorted.find(s => parseInt(s.stn, 10) === order);
-            if (skater && skater.pcs) {
-                const co = parseFloat(skater.pcs.composition || 0);
-                const pr = parseFloat(skater.pcs.presentation || 0);
-                const ss = parseFloat(skater.pcs.skatingSkills || 0);
-                const hasScore = co > 0 || pr > 0 || ss > 0;
-
-                if (hasScore) {
-                    const variance = (Math.max(co, pr, ss) - Math.min(co, pr, ss)).toFixed(2);
-                    allMyScores.push(co, pr, ss);
-                    rows.push([`${order}.`, `"${skater.skater}"`, co.toFixed(2), pr.toFixed(2), ss.toFixed(2), variance]);
-                } else {
-                    rows.push([`${order}.`, `"${skater.skater}"`, "", "", "", ""]);
-                }
-            } else {
-                rows.push([`${order}.`, "", "", "", "", ""]);
-            }
-        }
-
-        const rangeStr = allMyScores.length > 0
-            ? `${Math.min(...allMyScores).toFixed(2)} - ${Math.max(...allMyScores).toFixed(2)}`
-            : "";
-        rows.push(["Range of Scores", "", rangeStr, "", "", ""]);
-
-        const csvContent = "\uFEFF" + rows.map(r => r.join(",")).join("\n");
-        const blob = new Blob([csvContent], { type: "text/csv;charset=utf-8;" });
-        const url = URL.createObjectURL(blob);
-        const link = document.createElement("a");
-        link.href = url;
-        link.download = `PC_Analysis_Chart_${activeCompName || 'Event'}.csv`;
-        document.body.appendChild(link);
-        link.click();
-        document.body.removeChild(link);
-        URL.revokeObjectURL(url);
-    };
-
-    // ==========================================
     // ✍️ UI 互動與資料讀寫
     // ==========================================
     window.checkModified = function(skaterId, idx) {
@@ -870,8 +799,6 @@
                 `;
             });
 
-            const myVariance = myPcsNums.length === 3 ? (Math.max(...myPcsNums) - Math.min(...myPcsNums)).toFixed(2) : '-';
-
             const skaterCard = document.createElement('div');
             skaterCard.className = 'bg-white rounded-xl shadow border border-purple-200 overflow-hidden';
             
@@ -932,11 +859,6 @@
                         </thead>
                         <tbody>
                             ${pcsHtml}
-                            <tr class="bg-slate-50 text-xs">
-                                <td class="text-left font-bold text-slate-500">PCS Internal Variance (Max - Min)</td>
-                                <td class="font-black text-purple-700">${myVariance}</td>
-                                <td colspan="3" class="text-left text-slate-400 px-3">Toolkit 標準：檢視單一選手三項 PCS 給分落差</td>
-                            </tr>
                         </tbody>
                     </table>
                 </div>
