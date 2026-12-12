@@ -83,6 +83,33 @@
         return str.trim().split(/[\s\t,]+/).map(n => parseFloat(n)).filter(n => !isNaN(n));
     }
 
+    function getJudgeComparison(sData) {
+        const comparison = sData.judge_comparison;
+        if (!comparison || typeof comparison !== 'object' || comparison.enabled !== true) return null;
+        const seat = parseInt(comparison.seat, 10);
+        if (!Number.isInteger(seat) || seat < 1 || seat > 9) return null;
+        if (comparison.competition && comparison.competition !== sData.competition) return null;
+        return seat;
+    }
+
+    function getOwnPcsMarks(sData) {
+        const judgeSeat = getJudgeComparison(sData);
+        if (judgeSeat) {
+            const officialPcs = sData.official_pcs || {};
+            return {
+                composition: Number(officialPcs.composition?.[judgeSeat - 1]),
+                presentation: Number(officialPcs.presentation?.[judgeSeat - 1]),
+                skatingSkills: Number(officialPcs.skatingSkills?.[judgeSeat - 1])
+            };
+        }
+
+        return {
+            composition: parseFloat(sData.pcs?.composition || 0),
+            presentation: parseFloat(sData.pcs?.presentation || 0),
+            skatingSkills: parseFloat(sData.pcs?.skatingSkills || 0)
+        };
+    }
+
     async function loadData() {
         try {
             const querySnapshot = await getDocs(collection(db, "scores"));
@@ -138,25 +165,31 @@
             numOfJudges = Math.max(numOfJudges, parseJudgeStr(off.composition).length, parseJudgeStr(off.presentation).length, parseJudgeStr(off.skatingSkills).length);
         });
 
-        let judgesData = [{ name: 'X', allMarks: [], compMarks: [], presMarks: [], skillsMarks: [], skaterDiffs: [] }];
+        const selectedJudgeSeat = getJudgeComparison(skaters.find(s => getJudgeComparison(s) !== null) || {});
+        const judgeComparisonEnabled = selectedJudgeSeat !== null;
+        let judgesData = judgeComparisonEnabled
+            ? []
+            : [{ name: 'X', allMarks: [], compMarks: [], presMarks: [], skillsMarks: [], skaterDiffs: [] }];
         for(let j = 0; j < numOfJudges; j++) {
             judgesData.push({ name: `J${j+1}`, allMarks: [], compMarks: [], presMarks: [], skillsMarks: [], skaterDiffs: [] });
         }
 
         skaters.forEach(s => {
-            const xCo = parseFloat((s.pcs || {}).composition || 0);
-            const xPr = parseFloat((s.pcs || {}).presentation || 0);
-            const xSk = parseFloat((s.pcs || {}).skatingSkills || 0);
+            const ownPcs = getOwnPcsMarks(s);
+            const xCo = ownPcs.composition;
+            const xPr = ownPcs.presentation;
+            const xSk = ownPcs.skatingSkills;
+            const ownJudgeIndex = judgeComparisonEnabled ? selectedJudgeSeat - 1 : 0;
             
             const xMarks = [];
-            if (xCo > 0) { judgesData[0].compMarks.push(xCo); judgesData[0].allMarks.push(xCo); xMarks.push(xCo); }
-            if (xPr > 0) { judgesData[0].presMarks.push(xPr); judgesData[0].allMarks.push(xPr); xMarks.push(xPr); }
-            if (xSk > 0) { judgesData[0].skillsMarks.push(xSk); judgesData[0].allMarks.push(xSk); xMarks.push(xSk); }
+            if (xCo > 0) { judgesData[ownJudgeIndex].compMarks.push(xCo); judgesData[ownJudgeIndex].allMarks.push(xCo); xMarks.push(xCo); }
+            if (xPr > 0) { judgesData[ownJudgeIndex].presMarks.push(xPr); judgesData[ownJudgeIndex].allMarks.push(xPr); xMarks.push(xPr); }
+            if (xSk > 0) { judgesData[ownJudgeIndex].skillsMarks.push(xSk); judgesData[ownJudgeIndex].allMarks.push(xSk); xMarks.push(xSk); }
             
             if (xMarks.length === 3) {
                 const max = Math.max(...xMarks);
                 const min = Math.min(...xMarks);
-                judgesData[0].skaterDiffs.push({ label: `#${s.stn || '-'} ${s.skater.substring(0, 8)}`, min: min, max: max, diff: max - min });
+                judgesData[ownJudgeIndex].skaterDiffs.push({ label: `#${s.stn || '-'} ${s.skater.substring(0, 8)}`, min: min, max: max, diff: max - min });
             }
 
             const off = s.official_stats?.pcs || {};
@@ -165,11 +198,12 @@
             const skArr = parseJudgeStr(off.skatingSkills);
 
             for (let j = 0; j < numOfJudges; j++) {
+                if (judgeComparisonEnabled && j === ownJudgeIndex) continue;
                 const co = coArr[j];
                 const pr = prArr[j];
                 const sk = skArr[j];
                 const skaterMarks = [];
-                const targetJudge = judgesData[j + 1];
+                const targetJudge = judgesData[judgeComparisonEnabled ? j : j + 1];
 
                 if (co !== undefined) { targetJudge.compMarks.push(co); targetJudge.allMarks.push(co); skaterMarks.push(co); }
                 if (pr !== undefined) { targetJudge.presMarks.push(pr); targetJudge.allMarks.push(pr); skaterMarks.push(pr); }
@@ -193,10 +227,11 @@
         judgesData.forEach(j => html += `<th>${j.name}</th>`);
         html += `</tr></thead><tbody>`;
 
-        if (judgesData[0] && judgesData[0].skaterDiffs.length > 0) {
-            const skaterCount = judgesData[0].skaterDiffs.length;
+        const varianceSource = judgesData.find(judge => judge.skaterDiffs.length > 0);
+        if (varianceSource) {
+            const skaterCount = varianceSource.skaterDiffs.length;
             for(let i=0; i<skaterCount; i++) {
-                html += `<tr><td class="text-left font-bold bg-slate-50">${judgesData[0].skaterDiffs[i].label}</td>`;
+                html += `<tr><td class="text-left font-bold bg-slate-50">${varianceSource.skaterDiffs[i].label}</td>`;
                 judgesData.forEach(judge => {
                     const diffObj = judge.skaterDiffs[i];
                     if(!diffObj) { html += `<td>-</td>`; return; }
