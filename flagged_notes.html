@@ -30,7 +30,7 @@
             </button>
         </div>
         <div class="flex gap-3">
-            <button onclick="loadFlaggedData()" class="text-sm bg-slate-100 text-slate-600 px-4 py-2 rounded-lg hover:bg-slate-200 font-bold transition-colors">⟳ 刷新資料</button>
+            <button onclick="refreshFlaggedData()" class="text-sm bg-slate-100 text-slate-600 px-4 py-2 rounded-lg hover:bg-slate-200 font-bold transition-colors">⟳ 刷新資料</button>
             <button id="btn-add-manual" onclick="openManualModal()" class="hidden bg-white text-slate-600 hover:bg-slate-50 px-4 py-2 rounded-lg font-bold shadow-sm border border-slate-300 transition-colors flex items-center gap-2">
                 <span class="text-lg leading-none">+</span> 自訂疑慮項目
             </button>
@@ -116,7 +116,7 @@
 
 <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-app.js";
-    import { getFirestore, collection, getDocs, doc, setDoc, arrayUnion } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-firestore.js";
+    import { getFirestore, collection, getDocs, doc, setDoc, arrayUnion, query, where } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-firestore.js";
 
     const firebaseConfig = {
       apiKey: "AIzaSyBcTYwmWN6W9gEmnvO2QyS1y2tCgDUUAgU",
@@ -136,10 +136,8 @@
     let globalStats = {};
     let currentActiveComp = null;
     let rawSkatersData = [];
-    
-    // 廣播時差處理變數
-    let isDataLoaded = false;
-    let pendingComp = null;
+    let loadingComps = new Set();
+    let loadedComp = null;
 
     function calcStats(numArray) {
         if (!numArray || numArray.length === 0) return { mean: '' };
@@ -208,25 +206,35 @@
     // 【新增】監聽來自 index.html 的跨網頁廣播
     window.addEventListener('message', (event) => {
         if (event.data && event.data.type === 'GLOBAL_COMP_SELECTED') {
-            const selectedComp = event.data.comp;
-            if (isDataLoaded) {
-                selectComp(selectedComp);
-            } else {
-                pendingComp = selectedComp;
-                document.getElementById('current-comp-title').innerText = "⏳ 載入資料中...";
-            }
+            loadFlaggedData(event.data.comp);
         }
     });
 
-    async function loadFlaggedData() {
+    async function loadFlaggedData(compName = currentActiveComp, forceRefresh = false) {
+        if (!compName) {
+            document.getElementById('flagged-list').innerHTML = '<div class="bg-white p-8 rounded-xl shadow border text-center text-slate-500">請從左上方選擇一場賽事。</div>';
+            return;
+        }
+        currentActiveComp = compName;
+        if (!forceRefresh && loadedComp === compName) {
+            selectComp(compName);
+            return;
+        }
+        if (loadingComps.has(compName)) return;
+        loadingComps.add(compName);
+        loadedComp = null;
         document.getElementById('flagged-list').innerHTML = '<div class="bg-white p-8 rounded-xl shadow-sm border border-slate-200 text-center text-slate-400">正在分析分數與讀取自訂項目...</div>';
         
         globalSkaterUpdates = {};
         rawSkatersData = [];
-        isDataLoaded = false;
 
         try {
-            const querySnapshot = await getDocs(collection(db, "scores"));
+            const scoresQuery = query(
+                collection(db, "scores"),
+                where("competition", "==", compName)
+            );
+            const querySnapshot = await getDocs(scoresQuery);
+            if (currentActiveComp !== compName) return;
             const flaggedItemsByComp = {}; 
             globalStats = {}; 
 
@@ -347,23 +355,21 @@
             });
 
             globalDataByComp = flaggedItemsByComp;
-            isDataLoaded = true;
-
-            // 處理廣播時差
-            if (pendingComp) {
-                selectComp(pendingComp);
-                pendingComp = null;
-            } else if (currentActiveComp) {
-                selectComp(currentActiveComp);
-            } else {
-                document.getElementById('flagged-list').innerHTML = '<div class="bg-white p-8 rounded-xl shadow border border-slate-200 text-center text-slate-500 font-medium text-lg max-w-2xl mx-auto mt-10">👆 請從左上方「Global Event Select」選擇一場賽事</div>';
-            }
+            loadedComp = compName;
+            selectComp(compName);
 
         } catch (e) {
+            if (currentActiveComp !== compName) return;
             console.error("載入失敗", e);
             document.getElementById('flagged-list').innerHTML = '<div class="p-8 text-center text-red-500 font-bold">讀取資料失敗，請確認網路連線。</div>';
+        } finally {
+            loadingComps.delete(compName);
         }
     }
+
+    window.refreshFlaggedData = function() {
+        return loadFlaggedData(currentActiveComp, true);
+    };
 
     function recalcStatsLocal() {
         for(const comp in globalStats) {
@@ -551,7 +557,7 @@
             
             alert(`📌 成功加入自訂項目！(${manualType.toUpperCase()})`);
             closeManualModal();
-            loadFlaggedData(); 
+            loadFlaggedData(currentActiveComp, true); 
         } catch (e) { alert("加入失敗！"); }
     }
 
@@ -581,8 +587,10 @@
         }
     }
 
-    // 頁面載入時就在背景先抓取資料
-    window.onload = loadFlaggedData;
+    window.onload = () => {
+        const savedComp = window.sessionStorage.getItem('ISU_ACTIVE_COMP_NAME');
+        if (savedComp) loadFlaggedData(savedComp);
+    };
 </script>
 </body>
 </html>
