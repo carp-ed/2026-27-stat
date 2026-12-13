@@ -1,4 +1,4 @@
-import { createClient } from 'https://jsdelivr.net';
+import { createClient } from 'https://esm.sh';
 
 const SUPABASE_URL = 'https://oxvlecdgjeiqhucazotm.supabase.co';
 const SUPABASE_ANON_KEY = 'sb_publishable_48HPI5sVRSnwQWlvrofF0g_HwRy3IGz';
