@@ -113,7 +113,7 @@
 
             <!-- 右側內容區 -->
             <div class="flex-1 bg-slate-100 relative">
-                <iframe id="content-frame" src="notate_records.html" class="w-full h-full border-0" onload="broadcastComp()"></iframe>
+                <iframe id="content-frame" data-initial-src="notate_records.html" class="w-full h-full border-0"></iframe>
             </div>
         </div>
     </div>
@@ -141,9 +141,14 @@
         const viewMainMenu = document.getElementById('view-main-menu');
         const viewDashboard = document.getElementById('view-dashboard');
         const errorMsg = document.getElementById('login-error');
+        document.getElementById('content-frame').addEventListener('load', () => window.broadcastComp());
 
         let globalComps = [];
         let currentGlobalComp = "";
+        let hasFetchedGlobalComps = false;
+        let isFetchingGlobalComps = false;
+        const GLOBAL_EVENT_CACHE_KEY = 'ISU_GLOBAL_EVENT_CACHE';
+        const GLOBAL_EVENT_CACHE_TTL_MS = 15 * 60 * 1000;
 
         window.onload = () => { 
             if (sessionStorage.getItem('portal_logged_in') === 'true') {
@@ -181,7 +186,21 @@
         window.showDashboard = function() {
             viewMainMenu.classList.add('hidden-view');
             viewDashboard.classList.remove('hidden-view');
-            fetchGlobalComps();
+            const iframe = document.getElementById('content-frame');
+            if (!iframe.dataset.initialized) {
+                iframe.dataset.initialized = 'true';
+                iframe.src = iframe.dataset.initialSrc;
+            }
+            const cachedEvents = readCachedGlobalEvents();
+            if (!hasFetchedGlobalComps && cachedEvents) {
+                globalComps = cachedEvents.map(event => event.name).sort();
+                hasFetchedGlobalComps = true;
+            }
+            if (hasFetchedGlobalComps) {
+                renderGlobalComps(globalComps);
+            } else if (!isFetchingGlobalComps) {
+                fetchGlobalComps();
+            }
         }
 
         window.loadIframe = function(url, clickedElement) {
@@ -195,18 +214,54 @@
         }
         
         async function fetchGlobalComps() {
+            if (isFetchingGlobalComps) return;
+            isFetchingGlobalComps = true;
             try {
                 const querySnapshot = await getDocs(collection(db, "scores"));
-                const compSet = new Set();
+                const compMap = new Map();
                 querySnapshot.forEach(doc => {
                     const data = doc.data();
-                    if (data.competition) compSet.add(data.competition);
+                    if (!data.competition) return;
+                    const summary = compMap.get(data.competition) || {
+                        name: data.competition,
+                        skatersCount: 0,
+                        factor: Number.isFinite(Number(data.factor)) && Number(data.factor) > 0
+                            ? Number(data.factor)
+                            : 1.33
+                    };
+                    summary.skatersCount++;
+                    compMap.set(data.competition, summary);
                 });
-                globalComps = Array.from(compSet).sort();
+                const cachedEvents = Array.from(compMap.values()).sort((a, b) => a.name.localeCompare(b.name));
+                globalComps = cachedEvents.map(event => event.name);
+                try {
+                    sessionStorage.setItem(GLOBAL_EVENT_CACHE_KEY, JSON.stringify({
+                        updatedAt: Date.now(),
+                        events: cachedEvents
+                    }));
+                } catch (error) {
+                    console.warn("無法儲存賽事清單快取:", error);
+                }
+                hasFetchedGlobalComps = true;
                 renderGlobalComps(globalComps);
+                isFetchingGlobalComps = false;
             } catch (e) {
+                isFetchingGlobalComps = false;
                 console.error("無法取得賽事清單:", e);
                 document.getElementById('global-comp-dropdown').innerHTML = '<div class="p-3 text-sm text-red-500">無法載入資料</div>';
+            }
+        }
+
+        function readCachedGlobalEvents() {
+            try {
+                const cached = JSON.parse(sessionStorage.getItem(GLOBAL_EVENT_CACHE_KEY) || 'null');
+                if (!cached || !Array.isArray(cached.events) || !Number.isFinite(cached.updatedAt)) return null;
+                if (Date.now() - cached.updatedAt > GLOBAL_EVENT_CACHE_TTL_MS) return null;
+                if (!cached.events.every(event => typeof event.name === 'string')) return null;
+                return cached.events;
+            } catch (error) {
+                console.warn("無法讀取賽事清單快取:", error);
+                return null;
             }
         }
 
@@ -240,6 +295,7 @@
 
         window.selectGlobalComp = function(comp) {
             currentGlobalComp = comp;
+            sessionStorage.setItem('ISU_ACTIVE_COMP_NAME', comp);
             const searchInput = document.getElementById('global-comp-search');
             searchInput.value = comp;
             searchInput.blur();
