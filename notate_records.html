@@ -136,8 +136,8 @@
     let currentSkatersData = [];
     let activeCompName = "";
     let groupedByComp = {};
-    let isDataLoaded = false;
-    let pendingComp = null;
+    let activeLoadComp = null;
+    let loadingComps = new Set();
     let selectedJudgeSeat = 1;
     let judgeComparisonEnabled = false;
 
@@ -242,7 +242,8 @@
             const app = appModule.initializeApp(firebaseConfig);
             db = firestoreModule.getFirestore(app);
             firebaseApi = firestoreModule;
-            await loadAllData();
+            const savedComp = activeLoadComp || window.sessionStorage.getItem('ISU_ACTIVE_COMP_NAME');
+            if (savedComp) await loadCompetition(savedComp);
         } catch (error) {
             console.error("Firebase 初始化失敗:", error);
             document.getElementById('intro-banner').innerText = "Firebase 連線失敗，請檢查網路或資料庫權限。";
@@ -659,40 +660,42 @@
         renderBatchNotate(groupedByComp[compName] || []);
     };
 
-    async function loadAllData() {
-        if (!db || !firebaseApi) return;
+    async function loadCompetition(compName) {
+        if (!db || !firebaseApi || !compName) return;
+        activeLoadComp = compName;
+
+        if (groupedByComp[compName]) {
+            renderLoadedCompetition(compName);
+            return;
+        }
+        if (loadingComps.has(compName)) return;
+
+        loadingComps.add(compName);
         try {
-            const querySnapshot = await firebaseApi.getDocs(firebaseApi.collection(db, "scores"));
-            groupedByComp = {};
-            querySnapshot.forEach((docSnap) => {
-                const d = docSnap.data();
-                const comp = d.competition || "Unknown";
-                if (!groupedByComp[comp]) groupedByComp[comp] = [];
-                groupedByComp[comp].push({ id: docSnap.id, ...d });
-            });
-
-            const selector = document.getElementById('comp-selector');
-            const comps = Object.keys(groupedByComp).sort((a, b) => a.localeCompare(b));
-            comps.forEach(comp => {
-                groupedByComp[comp].sort((a, b) => (parseInt(a.stn, 10) || 999) - (parseInt(b.stn, 10) || 999));
-                const opt = document.createElement('option');
-                opt.value = comp;
-                opt.textContent = `${comp} (${groupedByComp[comp].length})`;
-                selector.appendChild(opt);
-            });
-
-            isDataLoaded = true;
-
-            const savedComp = pendingComp || window.sessionStorage.getItem('ISU_ACTIVE_COMP_NAME');
-            if (savedComp && groupedByComp[savedComp]) {
-                selector.value = savedComp;
-                activeCompName = savedComp;
-                renderBatchNotate(groupedByComp[savedComp]);
-                pendingComp = null;
-            }
+            const scoresQuery = firebaseApi.query(
+                firebaseApi.collection(db, "scores"),
+                firebaseApi.where("competition", "==", compName)
+            );
+            const querySnapshot = await firebaseApi.getDocs(scoresQuery);
+            groupedByComp[compName] = querySnapshot.docs
+                .map(docSnap => ({ id: docSnap.id, ...docSnap.data() }))
+                .sort((a, b) => (parseInt(a.stn, 10) || 999) - (parseInt(b.stn, 10) || 999));
+            if (activeLoadComp === compName) renderLoadedCompetition(compName);
         } catch (error) {
             console.error("載入失敗:", error);
+            document.getElementById('intro-banner').innerText = "資料載入失敗，請檢查網路連線。";
+        } finally {
+            loadingComps.delete(compName);
         }
+    }
+
+    function renderLoadedCompetition(compName) {
+        const selector = document.getElementById('comp-selector');
+        selector.replaceChildren(new Option(`-- ${compName} --`, compName));
+        selector.value = compName;
+        activeCompName = compName;
+        window.sessionStorage.setItem('ISU_ACTIVE_COMP_NAME', compName);
+        renderBatchNotate(groupedByComp[compName]);
     }
 
     // 監聽來自 index.html 的跨網頁廣播
@@ -703,12 +706,8 @@
             const selector = document.getElementById('comp-selector');
             if (selector) selector.value = selectedComp;
 
-            if (isDataLoaded) {
-                renderBatchNotate(groupedByComp[selectedComp] || []);
-            } else {
-                pendingComp = selectedComp;
-                document.getElementById('intro-banner').innerText = "資料載入中，請稍候...";
-            }
+            document.getElementById('intro-banner').innerText = "資料載入中，請稍候...";
+            loadCompetition(selectedComp);
         }
     });
 
