@@ -68,7 +68,7 @@
 
 <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-app.js";
-    import { getFirestore, collection, getDocs, doc, setDoc } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-firestore.js";
+    import { getFirestore, collection, getDocs, doc, setDoc, query, where } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-firestore.js";
 
     const firebaseConfig = {
       apiKey: "AIzaSyBcTYwmWN6W9gEmnvO2QyS1y2tCgDUUAgU",
@@ -98,54 +98,49 @@
     let rawSkatersData = [];
     let groupedByComp = {};
     let currentSkaterId = null;
-    
-    // 廣播時差處理
-    let isDataLoaded = false;
-    let pendingComp = null;
+    let requestedComp = null;
+    let loadingComps = new Set();
 
     let currentPcsNotes = { composition: {}, presentation: {}, skatingSkills: {} };
 
     // 背景載入資料
-    async function loadAllData() {
+    async function loadCompetition(compName) {
+        if (!compName) return;
+        requestedComp = compName;
+        if (groupedByComp[compName]) {
+            rawSkatersData = groupedByComp[compName];
+            populateSkaterSelect(compName);
+            return;
+        }
+        if (loadingComps.has(compName)) return;
+
+        loadingComps.add(compName);
         try {
-            const querySnapshot = await getDocs(collection(db, "scores"));
-            rawSkatersData = [];
-            groupedByComp = {};
-
-            querySnapshot.forEach((docSnap) => {
-                const sData = docSnap.data();
-                sData.id = docSnap.id;
-                rawSkatersData.push(sData);
-                const comp = sData.competition || "Unknown";
-                if (!groupedByComp[comp]) groupedByComp[comp] = [];
-                groupedByComp[comp].push(sData);
-            });
-
-            for (const comp in groupedByComp) {
-                groupedByComp[comp].sort((a, b) => (parseInt(a.stn) || 999) - (parseInt(b.stn) || 999));
-            }
-
-            isDataLoaded = true;
-            if (pendingComp) {
-                populateSkaterSelect(pendingComp);
-                pendingComp = null;
+            const scoresQuery = query(
+                collection(db, "scores"),
+                where("competition", "==", compName)
+            );
+            const querySnapshot = await getDocs(scoresQuery);
+            groupedByComp[compName] = querySnapshot.docs
+                .map(docSnap => ({ id: docSnap.id, ...docSnap.data() }))
+                .sort((a, b) => (parseInt(a.stn) || 999) - (parseInt(b.stn) || 999));
+            if (requestedComp === compName) {
+                rawSkatersData = groupedByComp[compName];
+                populateSkaterSelect(compName);
             }
         } catch (e) {
             console.error("載入失敗", e);
+            document.getElementById('skater-select').innerHTML = '<option value="">資料載入失敗，請重試</option>';
+        } finally {
+            loadingComps.delete(compName);
         }
     }
 
     // 【新增】監聽來自 index.html 的跨網頁廣播
     window.addEventListener('message', (event) => {
         if (event.data && event.data.type === 'GLOBAL_COMP_SELECTED') {
-            const selectedComp = event.data.comp;
-            if (isDataLoaded) {
-                populateSkaterSelect(selectedComp);
-            } else {
-                pendingComp = selectedComp;
-                const skSelect = document.getElementById('skater-select');
-                skSelect.innerHTML = '<option value="">-- 資料載入中，請稍候... --</option>';
-            }
+            document.getElementById('skater-select').innerHTML = '<option value="">-- 資料載入中，請稍候... --</option>';
+            loadCompetition(event.data.comp);
         }
     });
 
@@ -293,7 +288,10 @@
         }
     }
 
-    window.onload = loadAllData;
+    window.onload = () => {
+        const savedComp = window.sessionStorage.getItem('ISU_ACTIVE_COMP_NAME');
+        if (savedComp) loadCompetition(savedComp);
+    };
 </script>
 </body>
 </html>
