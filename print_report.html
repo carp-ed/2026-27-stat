@@ -75,7 +75,7 @@
 
 <script type="module">
     import { initializeApp } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-app.js";
-    import { getFirestore, collection, getDocs } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-firestore.js";
+    import { getFirestore, collection, getDocs, query, where } from "https://www.gstatic.com/firebasejs/10.11.0/firebase-firestore.js";
 
     const firebaseConfig = {
       apiKey: "AIzaSyBcTYwmWN6W9gEmnvO2QyS1y2tCgDUUAgU",
@@ -97,8 +97,8 @@
     };
 
     let groupedByComp = {};
-    let isDataLoaded = false;
-    let pendingComp = null;
+    let activeComp = null;
+    let loadingComps = new Set();
 
     function calcStats(arr) {
         if(!arr || arr.length === 0) return { low: null, high: null, mean: null };
@@ -150,41 +150,39 @@
         return Number.isFinite(score) && score > 0 ? score : null;
     }
 
-    async function loadAllData() {
+    async function loadCompetition(compName) {
+        if (!compName) return;
+        activeComp = compName;
+        if (groupedByComp[compName]) {
+            renderBatchReports(groupedByComp[compName]);
+            return;
+        }
+        if (loadingComps.has(compName)) return;
+
+        loadingComps.add(compName);
         try {
-            const querySnapshot = await getDocs(collection(db, "scores"));
-            groupedByComp = {};
-            querySnapshot.forEach((doc) => {
-                const d = doc.data();
-                const comp = d.competition || "Unknown";
-                if (!groupedByComp[comp]) groupedByComp[comp] = [];
-                groupedByComp[comp].push({ id: doc.id, ...d });
-            });
-
-            for (const comp in groupedByComp) {
-                groupedByComp[comp].sort((a, b) => (parseInt(a.stn) || 999) - (parseInt(b.stn) || 999));
-            }
-
-            isDataLoaded = true;
-            if (pendingComp) {
-                renderBatchReports(groupedByComp[pendingComp] || []);
-                pendingComp = null;
-            }
+            const scoresQuery = query(
+                collection(db, "scores"),
+                where("competition", "==", compName)
+            );
+            const querySnapshot = await getDocs(scoresQuery);
+            groupedByComp[compName] = querySnapshot.docs
+                .map(doc => ({ id: doc.id, ...doc.data() }))
+                .sort((a, b) => (parseInt(a.stn) || 999) - (parseInt(b.stn) || 999));
+            if (activeComp === compName) renderBatchReports(groupedByComp[compName]);
         } catch (error) {
             console.error("載入失敗:", error);
+            document.getElementById('print-banner').innerText = "資料載入失敗，請檢查網路連線。";
+        } finally {
+            loadingComps.delete(compName);
         }
     }
 
     // 【新增】監聽來自 index.html 的跨網頁廣播
     window.addEventListener('message', (event) => {
         if (event.data && event.data.type === 'GLOBAL_COMP_SELECTED') {
-            const selectedComp = event.data.comp;
-            if (isDataLoaded) {
-                renderBatchReports(groupedByComp[selectedComp] || []);
-            } else {
-                pendingComp = selectedComp;
-                document.getElementById('print-banner').innerText = "資料準備列印中，請稍候...";
-            }
+            document.getElementById('print-banner').innerText = "資料準備列印中，請稍候...";
+            loadCompetition(event.data.comp);
         }
     });
 
@@ -493,7 +491,10 @@
         return page;
     }
 
-    window.onload = loadAllData;
+    window.onload = () => {
+        const savedComp = window.sessionStorage.getItem('ISU_ACTIVE_COMP_NAME');
+        if (savedComp) loadCompetition(savedComp);
+    };
 </script>
 </body>
 </html>
